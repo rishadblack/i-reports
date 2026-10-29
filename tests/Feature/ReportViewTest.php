@@ -271,6 +271,14 @@ it('aggregates over the filtered rows only', function () {
         ->assertDontSee('BDT 425.50');
 });
 
+it('aggregates a builder with a bound sub-select over the filtered rows', function () {
+    $this->get(reportUrl(['filters' => ['city' => 'Dhaka']], 'sub-select-customers'))
+        ->assertOk()
+        ->assertSee('Bangladesh')
+        ->assertSee('BDT 175.00')
+        ->assertDontSee('BDT 425.50');
+});
+
 it('renders group headers and subtotals', function () {
     $this->get(reportUrl(['per_page' => 10], 'grouped-customers'))
         ->assertOk()

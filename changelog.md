@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.2] - 2026-10-30
+
+### Fixed
+
+- Column totals (`sum()`, `avg()`, ...) no longer fail with "Invalid parameter number" when the report's builder
+  adds a sub-select with a bound value (`addSelect(['paid' => $subQuery])`): the totals query drops the bindings of
+  the select list it replaces, so the filter values stay in place.
+
 ## [2.1.1] - 2026-10-10
 
 ### Added

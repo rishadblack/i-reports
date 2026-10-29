@@ -252,7 +252,10 @@ trait WithQueryBuilder
         }
 
         $query = $this->baseBuilder(clone $this->freshBuilder())->reorder();
+        // The report's own select list is replaced by the aggregates, so its bindings go too: a sub-select with a
+        // bound value (addSelect([... => $subQuery])) would otherwise shift every where binding by one.
         $query->getQuery()->columns = null;
+        $query->getQuery()->bindings['select'] = [];
         $grammar = $query->getQuery()->getGrammar();
 
         foreach ($columns as $index => $column) {
