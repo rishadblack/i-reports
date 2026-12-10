@@ -257,7 +257,46 @@
         </div>
 
         @if ($mode === 'iframe')
-            <iframe src="{{ $reportUrl }}" title="{{ $this->reportTitle() }}" class="d-block w-100 border-0 bg-body" style="height: calc(100vh - 300px); min-height: 420px;"></iframe>
+            {{-- The iframe loads the report with a request of its own, which no wire:loading covers: placeholder rows
+                 hide the empty frame the first time, a spinner shows while another page, sort or filter loads over
+                 the rows already on screen. A frame that finished before Alpine started is seen by its readyState. --}}
+            <div class="position-relative" data-i-reports-frame
+                x-data="{
+                    frameState: 'first',
+                    srcWatcher: null,
+                    init() {
+                        const frame = this.$refs.frame;
+                        try {
+                            const page = frame.contentDocument;
+                            if (page && page.readyState === 'complete' && page.location.href !== 'about:blank') {
+                                this.frameState = 'ready';
+                            }
+                        } catch (error) {}
+                        this.srcWatcher = new MutationObserver(() => {
+                            if (this.frameState === 'ready') {
+                                this.frameState = 'reloading';
+                            }
+                        });
+                        this.srcWatcher.observe(frame, { attributes: true, attributeFilter: ['src'] });
+                    },
+                    destroy() { this.srcWatcher?.disconnect(); },
+                }">
+                <div x-show="frameState === 'first'" data-i-reports-frame-skeleton class="position-absolute top-0 start-0 w-100 h-100 bg-body overflow-hidden p-3" style="z-index: 4;" role="status">
+                    <span class="visually-hidden">Loading…</span>
+                    <div class="placeholder-glow text-body-tertiary" aria-hidden="true">
+                        <span class="placeholder d-block rounded-1 mb-3" style="height: 2rem;"></span>
+                        @foreach ([100, 97, 100, 94, 100, 96, 100, 91] as $rowWidth)
+                            <span class="placeholder d-block rounded-1 mb-2" style="width: {{ $rowWidth }}%; height: 1.25rem;"></span>
+                        @endforeach
+                    </div>
+                </div>
+                <div x-show="frameState === 'reloading'" x-cloak data-i-reports-frame-spinner class="position-absolute top-0 start-0 w-100 h-100 bg-body bg-opacity-75" style="z-index: 4;">
+                    <div class="d-flex h-100 align-items-center justify-content-center">
+                        <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading…</span></div>
+                    </div>
+                </div>
+                <iframe x-ref="frame" x-on:load="frameState = 'ready'" src="{{ $reportUrl }}" title="{{ $this->reportTitle() }}" class="d-block w-100 border-0 bg-body" style="height: calc(100vh - 300px); min-height: 420px;"></iframe>
+            </div>
         @else
             <div class="i-reports-inline table-responsive p-2">
                 <style>@include('i-reports::partials.screen-theme')</style>

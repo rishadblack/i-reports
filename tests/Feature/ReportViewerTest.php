@@ -349,6 +349,21 @@ it('renders the report inline with one count and one select per interaction', fu
     $component->call('sortBy', 'name')->assertSeeHtml('&#9650;')->assertSeeHtml("wire:click.prevent=\"sortBy('name')\"");
 });
 
+it('covers the iframe with placeholder rows and a reload spinner until the report has loaded', function () {
+    Livewire::test(ReportViewer::class, ['report' => 'customers', 'mode' => 'iframe'])
+        ->assertSeeHtml('data-i-reports-frame-skeleton')
+        ->assertSeeHtml('data-i-reports-frame-spinner')
+        ->assertSeeHtml('x-show="frameState === \'first\'"')
+        ->assertSeeHtml('x-show="frameState === \'reloading\'" x-cloak')
+        ->assertSeeHtml('<iframe x-ref="frame" x-on:load="frameState = \'ready\'"');
+});
+
+it('has no iframe loading cover in inline mode', function () {
+    Livewire::test(ReportViewer::class, ['report' => 'customers', 'mode' => 'inline'])
+        ->assertDontSeeHtml('data-i-reports-frame-skeleton')
+        ->assertDontSeeHtml('data-i-reports-frame-spinner');
+});
+
 it('themes the inline report with the page palette', function () {
     Livewire::test(ReportViewer::class, ['report' => 'customers', 'mode' => 'inline'])
         ->assertSeeHtml('[data-bs-theme="dark"]')

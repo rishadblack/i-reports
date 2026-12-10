@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.3] - 2026-12-10
+
+### Added
+
+- Iframe viewer mode shows that the report is loading: placeholder rows cover the empty frame until the report page
+  has loaded the first time, and a spinner stays over the rows already shown while another page, sort or filter
+  loads. Before, the frame stayed blank (or kept the old rows) with no sign of loading during its own request.
+
 ## [2.1.2] - 2026-10-30
 
 ### Fixed
