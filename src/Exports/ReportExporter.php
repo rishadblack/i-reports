@@ -208,20 +208,20 @@ class ReportExporter
         if (config('i-reports.csv.title_rows', true)) {
             foreach (ExcelSheetStyler::titleRows($report->branding($report->total())) as $titleRow) {
                 if ($titleRow[0] !== '') {
-                    fputcsv($handle, [$this->csvCell($titleRow[0])], $delimiter);
+                    fputcsv($handle, [$this->csvCell($titleRow[0])], $delimiter, escape: '');
                 }
             }
 
             fwrite($handle, "\n");
         }
 
-        fputcsv($handle, $columns->map(fn (Column $column) => $column->getTitle())->all(), $delimiter);
+        fputcsv($handle, $columns->map(fn (Column $column) => $column->getTitle())->all(), $delimiter, escape: '');
 
         foreach ($report->exportRows($chunkSize)->chunk($chunkSize) as $chunk) {
             $rows = $report->map(new Collection($chunk->all()));
 
             foreach ($rows as $row) {
-                fputcsv($handle, array_map(fn (Column $column) => $this->csvCell($column->exportValue($row)), $cells), $delimiter);
+                fputcsv($handle, array_map(fn (Column $column) => $this->csvCell($column->exportValue($row)), $cells), $delimiter, escape: '');
             }
         }
 
@@ -242,7 +242,7 @@ class ReportExporter
                 }
 
                 return '';
-            })->all(), $delimiter);
+            })->all(), $delimiter, escape: '');
         }
     }
 

@@ -18,6 +18,15 @@ class ColumnStyles
 
     public function __construct(protected ReportContext $context) {}
 
+    /**
+     * Whether a layout view prints css(). A copy published before 3.0 does not, so its cells must
+     * keep their inline styles.
+     */
+    public static function printedBy(string $view): bool
+    {
+        return str_contains((string) file_get_contents(view($view)->getPath()), '$columnCss');
+    }
+
     public function css(): string
     {
         $td = $this->context->defaultStyle('td');

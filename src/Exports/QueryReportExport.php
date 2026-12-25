@@ -238,7 +238,10 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
 
     public function title(): string
     {
-        return mb_substr(preg_replace('/[\\\\\/\?\*\[\]:]/', ' ', $this->report->getReportTitle()) ?? 'Report', 0, 31);
+        $title = mb_substr(preg_replace('/[\\\\\/\?\*\[\]:]/', ' ', $this->report->getReportTitle()) ?? 'Report', 0, 31);
+
+        // Excel keeps the sheet name "History" for itself.
+        return strcasecmp($title, 'History') === 0 ? $title.' report' : $title;
     }
 
     /**

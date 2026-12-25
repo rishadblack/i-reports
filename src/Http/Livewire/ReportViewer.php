@@ -17,6 +17,7 @@ use Rishadblack\IReports\Support\PageSetup;
 use Rishadblack\IReports\Support\ReportContext;
 use Rishadblack\IReports\Traits\HasReportClass;
 use Rishadblack\IReports\Traits\WithReportViewer;
+use Throwable;
 
 /**
  * @property-read array<int, array{name: string, title: string}> $hideableColumns
@@ -347,6 +348,7 @@ class ReportViewer extends Component
     {
         $this->syncTotals();
         $this->page = max(1, min($page, $this->last_page));
+        $this->lookAhead();
     }
 
     /**
@@ -620,7 +622,22 @@ class ReportViewer extends Component
             return false;
         }
 
-        ExportReportJob::dispatch($request, $format, Auth::id(), null, null, $record?->id);
+        try {
+            ExportReportJob::dispatch($request, $format, Auth::id(), null, null, $record?->id);
+        } catch (Throwable $exception) {
+            // Still pending: the queue never took the job, so nothing would ever finish the record.
+            if ($record?->fresh()?->isPending() !== true) {
+                throw $exception;
+            }
+
+            report($exception);
+            $record->markFailed(__('The export could not be started. Please try again.'));
+            $this->export_message = __('Your :format export failed.', ['format' => strtoupper($format)]);
+            $this->forgetExports();
+            $this->renderExportsOnly();
+
+            return true;
+        }
 
         $this->export_message = __('Your :format is being prepared in the background. It will appear below when it is ready.', ['format' => strtoupper($format)]);
         $this->forgetExports();
@@ -650,8 +667,7 @@ class ReportViewer extends Component
             $pending = QueuedExport::query()->ownedBy($owner)->whereIn('status', [QueuedExport::QUEUED, QueuedExport::PROCESSING])->get();
             $limit = (int) config('i-reports.queue.max_pending_per_user', 5);
 
-            // Loose comparison: some databases return JSON keys in another order.
-            if ($pending->contains(fn (QueuedExport $export) => $export->report === $this->report && $export->format === $format && $export->request == $request)) {
+            if ($pending->contains(fn (QueuedExport $export) => $export->report === $this->report && $export->format === $format && $this->comparableRequest($export->request) === $this->comparableRequest($request))) {
                 $this->export_message = __('This :format is already being prepared.', ['format' => strtoupper($format)]);
 
                 return null;
@@ -672,6 +688,23 @@ class ReportViewer extends Component
                 'request' => $request,
             ]);
         });
+    }
+
+    /**
+     * A request as text that is the same for the same values: some databases return JSON keys in
+     * another order.
+     *
+     * @param  array<string, mixed>|null  $request
+     */
+    protected function comparableRequest(?array $request): string
+    {
+        $sort = function (array $values) use (&$sort): array {
+            ksort($values);
+
+            return array_map(fn (mixed $value): mixed => is_array($value) ? $sort($value) : $value, $values);
+        };
+
+        return (string) json_encode($sort($request ?? []));
     }
 
     protected function forgetExports(): void
@@ -827,7 +860,16 @@ class ReportViewer extends Component
 
         if ($this->page < $this->last_page) {
             $this->page++;
+            $this->lookAhead();
         }
+    }
+
+    /**
+     * Without a count, whether there is a next page is only known for the page it was read for.
+     */
+    protected function lookAhead(): void
+    {
+        $this->totalsSynced = $this->total_known;
     }
 
     public function prevPage(): void
@@ -847,6 +889,7 @@ class ReportViewer extends Component
     {
         $this->syncTotals();
         $this->page = $this->last_page;
+        $this->lookAhead();
     }
 
     /*

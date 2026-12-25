@@ -469,10 +469,15 @@ class Filter
     /**
      * Dates are matched as a range of the plain column (from midnight, before the next midnight),
      * which can use an index; DATE(column) cannot. Works for date and datetime columns alike.
+     * Databases have no date after 9999-12-31, so that day has no upper bound.
      */
-    protected function dayAfter(string $date): string
+    protected function beforeDayAfter(Builder $query, string $column, string $date): void
     {
-        return Carbon::parse($date)->addDay()->format('Y-m-d');
+        $next = Carbon::parse($date)->addDay();
+
+        if ($next->year <= 9999) {
+            $query->where($column, '<', $next->format('Y-m-d'));
+        }
     }
 
     protected function applyDefault(Builder $query, mixed $value): void
@@ -501,7 +506,7 @@ class Filter
                     $query->where($column, '>=', $value['from']);
                 }
                 if (isset($value['to'])) {
-                    $query->where($column, '<', $this->dayAfter($value['to']));
+                    $this->beforeDayAfter($query, $column, $value['to']);
                 }
                 break;
 
@@ -515,7 +520,8 @@ class Filter
                 break;
 
             case 'date':
-                $query->where($column, '>=', $value)->where($column, '<', $this->dayAfter($value));
+                $query->where($column, '>=', $value);
+                $this->beforeDayAfter($query, $column, $value);
                 break;
 
             default:

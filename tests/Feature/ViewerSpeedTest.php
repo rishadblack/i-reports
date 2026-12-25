@@ -2,10 +2,12 @@
 
 use App\Models\Customer;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 use Rishadblack\IReports\Http\Livewire\ReportViewer;
 use Rishadblack\IReports\Models\QueuedExport;
 use Rishadblack\IReports\Views\Column;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 beforeEach(function () {
     seedCustomers();
@@ -91,8 +93,8 @@ it('writes column styles once instead of on every cell', function () {
     $html = $this->get(reportUrl())->assertOk()->getContent();
 
     expect(substr_count($html, 'text-align: right'))->toBeLessThanOrEqual(4)
-        ->and($html)->toMatch('/<td class="ir-c\d+">/')
-        ->and($html)->toMatch('/td\.ir-c\d+\.ir-c\d+\.ir-c\d+ \{ [^}]*text-align: right/');
+        ->and($html)->toMatch('/<td class="ir-\w+-c\d+">/')
+        ->and($html)->toMatch('/td(\.ir-\w+-c\d+){3} \{ [^}]*text-align: right/');
 });
 
 it('keeps row-dependent styles on the cell and css inside the style element', function () {
@@ -106,3 +108,53 @@ it('keeps row-dependent styles on the cell and css inside the style element', fu
     expect($html)->not->toContain('<script>alert(1)')
         ->and($html)->toContain('color: green');
 });
+
+it('reaches every page without a count', function () {
+    foreach (range(1, 4) as $number) {
+        Customer::create(['name' => "Extra {$number}", 'city' => 'Dhaka']);
+    }
+
+    adHoc(fn () => Customer::query(), [Column::make('Name', 'name')], fn ($report) => $report->setCountMode('none')->setPagination(2));
+
+    Livewire::test(ReportViewer::class, ['report' => 'ad-hoc'])
+        ->call('nextPage')->assertSet('page', 2)->assertSet('last_page', 3)
+        ->call('nextPage')->assertSet('page', 3)->assertSet('last_page', 4)
+        ->call('nextPage')->assertSet('page', 4)->assertSet('last_page', 4)->assertSee('Showing 7–7');
+});
+
+it('keeps the column styles of two inline reports apart', function () {
+    adHoc(fn () => Customer::query(), [Column::make('Amount', 'amount')->money()]);
+
+    $classes = function (string $report): array {
+        preg_match_all('/<td class="(ir-[^"]+)"/', Livewire::test(ReportViewer::class, ['report' => $report, 'mode' => 'inline'])->html(), $matches);
+
+        return array_unique($matches[1]);
+    };
+
+    expect($classes('customers'))->not->toBeEmpty()
+        ->and($classes('ad-hoc'))->not->toBeEmpty()
+        ->and(array_intersect($classes('customers'), $classes('ad-hoc')))->toBe([]);
+});
+
+it('styles cells inline under a layout published before column classes', function (string $view, array $params) {
+    $folder = sys_get_temp_dir().'/i-reports-published-'.getmypid();
+    $path = $folder.'/'.str_replace('.', '/', $view).'.blade.php';
+    File::ensureDirectoryExists(dirname($path));
+    File::put($path, str_replace('{!! $columnCss !!}', '', File::get(view("i-reports::{$view}")->getPath())));
+    view()->prependNamespace('i-reports', $folder);
+    view()->flushFinderCache();
+    config()->set('i-reports.stream_threshold', 0);
+    config()->set('i-reports.print.split_after', 0);
+
+    try {
+        $response = $this->get(reportUrl($params))->assertOk();
+        $html = $response->baseResponse instanceof StreamedResponse ? $response->streamedContent() : (string) $response->getContent();
+    } finally {
+        File::deleteDirectory($folder);
+    }
+
+    expect($html)->not->toContain('<td class="ir-')->toMatch('/<td style="[^"]*text-align: right/');
+})->with([
+    'screen' => ['components.layout', []],
+    'streamed print' => ['stream.top', ['export' => 'print']],
+]);

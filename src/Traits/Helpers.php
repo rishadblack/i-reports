@@ -424,7 +424,7 @@ trait Helpers
 
         return $this->getColumns()
             ->reject(fn (Column $column) => $column->isCustom())
-            ->reject(fn (Column $column) => $column->isHidden() && ! ($this->aggregating && $column->hasAggregate()))
+            ->reject(fn (Column $column) => $column->isHidden() && $column->getName() !== $this->getGroupBy() && ! ($this->aggregating && $column->hasAggregate()))
             ->filter(fn (Column $column) => $column->isAlwaysSelected()
                 || ($this->aggregating && $column->hasAggregate())
                 || $this->context()->isColumnVisible($column, $export)
@@ -645,7 +645,7 @@ trait Helpers
         $printPart = $allRows ? null : $this->printPart();
 
         if ($printPart !== null) {
-            $datas = $this->map($builder->forPage($printPart['part'], $printPart['size'])->get());
+            $datas = $this->map($this->sliceRows($builder, $printPart['from'] - 1, $printPart['size'])->get());
         } elseif ($allRows || $this->context()->isFullExport()) {
             $datas = $this->map($builder->get());
         } else {

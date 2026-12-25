@@ -181,7 +181,7 @@ class ChunkedReportWriter
             'pdfHeaderView' => $report->getPdfHeaderView(),
             'pdfFooterView' => $report->getPdfFooterView(),
             'branding' => $report->branding($report->total()),
-            'columnCss' => $export === 'print' ? (new ColumnStyles($report->context()->useColumnClasses()))->css() : '',
+            'columnCss' => $export === 'print' && ColumnStyles::printedBy('i-reports::stream.top') ? (new ColumnStyles($report->context()->useColumnClasses()))->css() : '',
         ])->render();
     }
 

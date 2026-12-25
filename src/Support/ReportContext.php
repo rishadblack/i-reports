@@ -286,13 +286,14 @@ class ReportContext
     }
 
     /**
-     * The CSS class of a column, or null when cells must carry their style inline.
+     * The CSS class of a column, or null when cells must carry their style inline. Named after the
+     * report, because a page may hold several inline reports.
      */
     public function columnClass(Column $column): ?string
     {
         $index = $this->columnClasses ? array_search($column, $this->columns, true) : false;
 
-        return $index === false ? null : 'ir-c'.$index;
+        return $index === false ? null : 'ir-'.substr(md5((string) $this->getReport()), 0, 8).'-c'.$index;
     }
 
     public function markRendered(string $type, string $name): void

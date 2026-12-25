@@ -141,3 +141,47 @@ it('removes the folder of an export with its file', function () {
     expect(Storage::disk('exports')->allFiles())->toBe(['keep/other.txt'])
         ->and(Storage::disk('exports')->directories('keep'))->toBeEmpty();
 });
+
+it('does not take a different request for a duplicate', function () {
+    Queue::fake();
+    $component = Livewire::test(ReportViewer::class, ['report' => 'customers']);
+
+    foreach (['0', '00', '0'] as $search) {
+        $component->set('search', $search)->call('queueExport', 'csv');
+    }
+
+    expect(QueuedExport::count())->toBe(2);
+    $component->assertSet('export_message', 'This CSV is already being prepared.');
+});
+
+it('fails an export the queue did not take, so it can be asked for again', function () {
+    config()->set('queue.connections.down', ['driver' => 'database', 'table' => 'missing_jobs', 'queue' => 'default', 'retry_after' => 90]);
+    config()->set('i-reports.queue.connection', 'down');
+
+    $component = Livewire::test(ReportViewer::class, ['report' => 'customers'])->call('queueExport', 'csv');
+
+    expect(QueuedExport::sole()->status)->toBe(QueuedExport::FAILED)
+        ->and(exportsTray($component))->toContain('Try again');
+
+    config()->set('i-reports.queue.connection', null);
+    $component->call('retryExport', QueuedExport::sole()->id);
+
+    expect(QueuedExport::sole()->status)->toBe(QueuedExport::READY);
+});
+
+it('leaves no temporary folder behind when a streamed excel export stops', function () {
+    config()->set('i-reports.excel_stream_threshold', 1);
+    adHoc(fn () => Customer::query(), [Column::make('Name', 'name')->format(fn () => throw new RuntimeException('stopped'))]);
+    $folders = fn (): array => glob(sys_get_temp_dir().'/xlsx*', GLOB_ONLYDIR) ?: [];
+    $before = $folders();
+
+    expect(fn () => app(ReportExporter::class)->store(openReport(), 'xlsx', 'exports'))->toThrow(RuntimeException::class, 'stopped')
+        ->and(array_diff($folders(), $before))->toBe([]);
+});
+
+it('exports a large report titled History to excel', function () {
+    config()->set('i-reports.excel_stream_threshold', 1);
+    adHoc(fn () => Customer::query(), [Column::make('Name', 'name')], fn ($report) => $report->setReportTitle('History'));
+
+    expect(app(ReportExporter::class)->store(openReport(), 'xlsx', 'exports'))->toEndWith('.xlsx');
+});

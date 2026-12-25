@@ -57,47 +57,52 @@ class StreamedExcelWriter
 
         $writer = new Writer($options);
         $writer->openToFile($path);
-        $sheet = $writer->getCurrentSheet();
-        $sheet->setName($export->title());
-        $sheet->setSheetView(new SheetView(showGridLines: false, freezeRow: $headingRow + 1));
-        $sheet->setPrintTitleRows("\${$headingRow}:\${$headingRow}");
 
-        $titleStyles = $this->titleStyles($accent);
-        $heading = $this->cellStyles($export, $this->style(true, 'FFFFFF', $accent, $accent), formats: false);
-        $plain = $this->cellStyles($export, $this->style(false, '1F2937', null, 'E5E7EB'));
-        $striped = $this->cellStyles($export, $this->style(false, '1F2937', 'F3F6F9', 'E5E7EB'));
-        $total = $this->cellStyles($export, $this->style(true, '0F172A', 'E8EDF3', $accent));
-        $number = 0;
+        try {
+            $sheet = $writer->getCurrentSheet();
+            $sheet->setName($export->title());
+            $sheet->setSheetView(new SheetView(showGridLines: false, freezeRow: $headingRow + 1));
+            $sheet->setPrintTitleRows("\${$headingRow}:\${$headingRow}");
 
-        foreach ($export->generator() as $values) {
-            $number++;
+            $titleStyles = $this->titleStyles($accent);
+            $heading = $this->cellStyles($export, $this->style(true, 'FFFFFF', $accent, $accent), formats: false);
+            $plain = $this->cellStyles($export, $this->style(false, '1F2937', null, 'E5E7EB'));
+            $striped = $this->cellStyles($export, $this->style(false, '1F2937', 'F3F6F9', 'E5E7EB'));
+            $total = $this->cellStyles($export, $this->style(true, '0F172A', 'E8EDF3', $accent));
+            $number = 0;
 
-            if ($number < $headingRow) {
-                $writer->addRow(new Row([$this->cell($values[0] ?? null, $titleStyles[$number])]));
+            foreach ($export->generator() as $values) {
+                $number++;
 
-                continue;
+                if ($number < $headingRow) {
+                    $writer->addRow(new Row([$this->cell($values[0] ?? null, $titleStyles[$number])]));
+
+                    continue;
+                }
+
+                $styles = match (true) {
+                    $number === $headingRow => $heading,
+                    $export->hasTotalRow() => $total,
+                    default => ($number - $headingRow) % 2 === 1 ? $plain : $striped,
+                };
+                $cells = [];
+
+                foreach ($values as $index => $value) {
+                    $cells[] = $this->cell($value, $styles[$index]);
+                }
+
+                $writer->addRow(new Row($cells));
             }
 
-            $styles = match (true) {
-                $number === $headingRow => $heading,
-                $export->hasTotalRow() => $total,
-                default => ($number - $headingRow) % 2 === 1 ? $plain : $striped,
-            };
-            $cells = [];
-
-            foreach ($values as $index => $value) {
-                $cells[] = $this->cell($value, $styles[$index]);
+            foreach (range(1, $columnCount) as $column) {
+                $sheet->setColumnWidth(min(60, max(12, ($export->widths()[$column] ?? 12) + 4)), $column);
             }
 
-            $writer->addRow(new Row($cells));
+            $sheet->setAutoFilter(new AutoFilter(0, $headingRow, $columnCount - 1, max($headingRow, $number - ($export->hasTotalRow() ? 1 : 0))));
+        } finally {
+            // Also after a failure: closing is what removes the writer's temporary folder.
+            $writer->close();
         }
-
-        foreach (range(1, $columnCount) as $column) {
-            $sheet->setColumnWidth(min(60, max(12, ($export->widths()[$column] ?? 12) + 4)), $column);
-        }
-
-        $sheet->setAutoFilter(new AutoFilter(0, $headingRow, $columnCount - 1, max($headingRow, $number - ($export->hasTotalRow() ? 1 : 0))));
-        $writer->close();
     }
 
     /**

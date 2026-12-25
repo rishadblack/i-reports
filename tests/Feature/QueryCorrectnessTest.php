@@ -5,6 +5,7 @@ use App\Models\Note;
 use App\Models\Profile;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Rishadblack\IReports\Exports\ReportExporter;
 use Rishadblack\IReports\Views\Column;
 use Rishadblack\IReports\Views\Filter;
 
@@ -168,4 +169,67 @@ it('reads relations only when something uses them', function () {
     expect($plain)->toBe(2)
         ->and(count(DB::getQueryLog()))->toBe(3)
         ->and($rows[0]->relationLoaded('country'))->toBeTrue();
+});
+
+it('stays inside the limit and offset of the report query', function () {
+    foreach (range(1, 4) as $number) {
+        Customer::create(['name' => "Extra {$number}", 'city' => 'Dhaka']);
+    }
+
+    adHoc(fn () => Customer::query()->orderBy('customers.id')->offset(1)->limit(3), [Column::make('Name', 'name')]);
+
+    $page = function (int $number): array {
+        $report = openReport('ad-hoc', ['per_page' => 2, 'page' => $number]);
+
+        return $report->paginate($report->exportBuilder())->pluck('name')->all();
+    };
+
+    expect(openReport()->total())->toBe(3)
+        ->and($page(1))->toBe(['Alice', 'Bob'])
+        ->and($page(2))->toBe(['Extra 1'])
+        ->and(openReport()->countUpTo(2, 5))->toBe(1)
+        ->and(openReport()->exportRows(2)->pluck('name')->all())->toBe(['Alice', 'Bob', 'Extra 1']);
+
+    config()->set('i-reports.print.split_after', 1);
+    config()->set('i-reports.print.rows_per_part', 2);
+    $this->get(reportUrl(['export' => 'print'], 'ad-hoc').'&part=2')->assertSee('Extra 1')->assertDontSee('Extra 2');
+});
+
+it('totals reports that select everything', function (Closure $builder, int $total) {
+    adHoc($builder, [Column::make('Name', 'name'), Column::make('Country', 'country.name'), Column::make('Amount', 'amount')->sum()]);
+
+    expect(openReport()->total())->toBe($total)
+        ->and(openReport()->aggregates())->toHaveKey('amount');
+})->with([
+    'limited' => [fn () => Customer::query()->select('*')->orderBy('customers.id')->limit(2), 2],
+    'distinct' => [fn () => Customer::query()->select('*')->distinct(), 3],
+]);
+
+it('groups by a relation column that is hidden', function () {
+    adHoc(fn () => Customer::query(), [
+        Column::make('Name', 'name'),
+        Column::make('Nation', 'country.name')->hide(),
+    ], fn ($report) => $report->setGroupBy('country.name'));
+
+    expect(openReport()->exportRows(2)->pluck('name')->all())->toBe(['Charlie', 'Alice', 'Bob']);
+    $this->get(reportUrl(['per_page' => 50], 'ad-hoc'))->assertOk()->assertSee('Bangladesh')->assertDontSee('Nation');
+});
+
+it('has no upper bound for the last date a database knows', function () {
+    $query = Customer::query();
+    Filter::make('Joined', 'joined')->dateRange()->column('customers.joined_at')->apply($query, ['from' => '2024-01-01', 'to' => '9999-12-31']);
+
+    expect($query->count())->toBe(2);
+});
+
+it('quotes csv values so that they read back unchanged', function () {
+    $name = 'a\\"b, c';
+    Customer::query()->delete();
+    Customer::create(['name' => $name, 'city' => 'Dhaka']);
+    config()->set(['i-reports.csv.title_rows' => false, 'i-reports.csv.bom' => false]);
+    adHoc(fn () => Customer::query(), [Column::make('Name', 'name'), Column::make('City', 'city')]);
+
+    $lines = explode("\n", app(ReportExporter::class)->csvContent(openReport()));
+
+    expect(str_getcsv($lines[1], ',', '"', ''))->toBe([$name, 'Dhaka']);
 });

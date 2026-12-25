@@ -438,7 +438,26 @@ trait WithQueryBuilder
             $query->reorder();
         }
 
-        return $this->wrapRows($query->offset($offset)->limit($limit))->count();
+        return $this->wrapRows($this->sliceRows($query, $offset, $limit))->count();
+    }
+
+    /**
+     * Read $size rows from $offset, inside the limit and offset the report's own query may have.
+     *
+     * @template TQuery of Builder|QueryBuilder
+     *
+     * @param  TQuery  $query
+     * @return TQuery
+     */
+    protected function sliceRows(Builder|QueryBuilder $query, int $offset, int $size): Builder|QueryBuilder
+    {
+        $base = $query instanceof Builder ? $query->getQuery() : $query;
+        $limit = $base->getLimit();
+        $start = (int) $base->getOffset() + $offset;
+
+        $base->offset($start)->limit($limit === null ? $size : max(0, min($size, $limit - $offset)));
+
+        return $query;
     }
 
     protected function countQuery(): QueryBuilder
@@ -467,7 +486,15 @@ trait WithQueryBuilder
 
     protected function wrapRows(QueryBuilder $query): QueryBuilder
     {
-        $query->columns = $query->columns === null ? null : $this->withoutRepeatedColumns($query->columns);
+        $columns = $query->columns;
+
+        // "*" also covers the joined relations, whose columns repeat the names of the report's table.
+        if ($columns !== null && is_string($query->from) && (! $query->distinct || count($query->joins ?? []) === $this->relationJoins)) {
+            $table = preg_split('/\s+as\s+/i', $query->from) ?: [$query->from];
+            $columns = array_map(fn (mixed $column): mixed => $column === '*' ? end($table).'.*' : $column, $columns);
+        }
+
+        $query->columns = $columns === null ? null : $this->withoutRepeatedColumns($columns);
 
         return $query->newQuery()->fromSub($query, 'i_reports_rows');
     }
@@ -535,7 +562,7 @@ trait WithQueryBuilder
         $total = $this->context()->getTotal();
 
         $total ??= $this->total();
-        $items = $total > 0 ? $query->forPage($page, $perPage)->get() : $query->getModel()->newCollection();
+        $items = $total > 0 ? $this->sliceRows($query, ($page - 1) * $perPage, $perPage)->get() : $query->getModel()->newCollection();
 
         return new LengthAwarePaginator($items, $total, $perPage, $page, [
             'path' => Paginator::resolveCurrentPath(),

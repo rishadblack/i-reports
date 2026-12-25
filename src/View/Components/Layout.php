@@ -52,7 +52,7 @@ class Layout extends BaseComponent
         $columnCss = '';
 
         // Before the slot renders its rows, so they know the page carries the column styles.
-        if (in_array($this->context()->getExport(), ['view', 'inline', 'print'], true)) {
+        if (in_array($this->context()->getExport(), ['view', 'inline', 'print'], true) && ColumnStyles::printedBy('i-reports::components.layout')) {
             $this->context()->useColumnClasses();
             $columnCss = (new ColumnStyles($this->context()))->css();
         }
