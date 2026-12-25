@@ -20,19 +20,20 @@
         "export"
     ],
     "require": {
-        "php": "^8.3",
-        "illuminate/database": "^11.0|^12.0|^13.0",
-        "illuminate/support": "^11.0|^12.0|^13.0",
-        "livewire/livewire": "^3.0|^4.0",
-        "maatwebsite/excel": "^3.1|^4.0",
-        "mpdf/mpdf": "^8.2"
+        "php": "^8.4",
+        "illuminate/database": "^13.0",
+        "illuminate/support": "^13.0",
+        "livewire/livewire": "^4.0",
+        "maatwebsite/excel": "^4.0",
+        "mpdf/mpdf": "^8.2",
+        "openspout/openspout": "^5.0"
     },
     "require-dev": {
         "larastan/larastan": "^3.0",
         "laravel/pint": "^1.20",
-        "orchestra/testbench": "^9.0|^10.0|^11.0",
-        "pestphp/pest": "^3.8|^4.0",
-        "pestphp/pest-plugin-laravel": "^3.0|^4.0"
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-laravel": "^5.0"
     },
     "autoload": {
         "psr-4": {

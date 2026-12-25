@@ -7,6 +7,7 @@
     <title>{{ $title }}</title>
     <style>
         @include('i-reports::partials.styles')
+        {!! $columnCss !!}
 
         @if ($export === 'print')
             @include('i-reports::partials.print-page')
@@ -68,6 +69,14 @@
     @stack('styles')
 </head>
 <body>
+@endif
+
+@if ($export === 'inline')
+{{-- Page styles such as Bootstrap's link colour must not reach the header's sort links. --}}
+<style>
+.i-reports-inline .i-reports-sort { color: inherit; text-decoration: none; }
+{!! $columnCss !!}
+</style>
 @endif
 
 @if ($export === 'pdf')

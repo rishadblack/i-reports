@@ -2,6 +2,7 @@
 
 namespace Rishadblack\IReports\Support;
 
+use Closure;
 use Rishadblack\IReports\Views\Column;
 
 /**
@@ -31,6 +32,27 @@ class ReportContext
 
     /** @var array<string, mixed> */
     protected array $shared = [];
+
+    protected ?Closure $progress = null;
+
+    protected bool $columnClasses = false;
+
+    /**
+     * Call $callback after every chunk of rows an export reads.
+     */
+    public function onProgress(?Closure $callback): static
+    {
+        $this->progress = $callback;
+
+        return $this;
+    }
+
+    public function reportProgress(): void
+    {
+        if ($this->progress !== null) {
+            ($this->progress)();
+        }
+    }
 
     /**
      * Share a value with the Blade components for this request (aggregates, report, ...).
@@ -253,6 +275,27 @@ class ReportContext
         return $this->headerTitle;
     }
 
+    /**
+     * Let rows use one CSS class per column; the layout that prints the matching CSS turns it on.
+     */
+    public function useColumnClasses(bool $use = true): static
+    {
+        $this->columnClasses = $use;
+
+        return $this;
+    }
+
+    /**
+     * The CSS class of a column, or null when cells must carry their style inline. Named after the
+     * report, because a page may hold several inline reports.
+     */
+    public function columnClass(Column $column): ?string
+    {
+        $index = $this->columnClasses ? array_search($column, $this->columns, true) : false;
+
+        return $index === false ? null : 'ir-'.substr(md5((string) $this->getReport()), 0, 8).'-c'.$index;
+    }
+
     public function markRendered(string $type, string $name): void
     {
         $this->rendered[$type][] = $name;
@@ -267,6 +310,7 @@ class ReportContext
     {
         if ($type === null) {
             $this->rendered = ['th' => [], 'td' => []];
+            $this->columnClasses = false;
 
             return;
         }
@@ -281,6 +325,7 @@ class ReportContext
         $this->reportTitle = null;
         $this->headerTitle = null;
         $this->shared = [];
+        $this->progress = null;
         $this->resetRendered();
     }
 }

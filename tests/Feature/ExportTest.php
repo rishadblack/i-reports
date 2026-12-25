@@ -272,7 +272,7 @@ it('generates an export in a queued job and announces it', function () {
 
     ExportReportJob::dispatchSync($request, 'csv', null, 'exports', 'queued');
 
-    $files = Storage::disk('exports')->files('queued');
+    $files = Storage::disk('exports')->allFiles('queued');
 
     expect($files)->toHaveCount(1)
         ->and($files[0])->toEndWith('.csv')

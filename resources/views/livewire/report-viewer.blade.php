@@ -8,16 +8,12 @@
                 if (event.origin !== window.location.origin) {
                     return;
                 }
+                {{-- Only this viewer's own iframe; a page may hold several viewers. --}}
+                if (event.source !== $wire.$el.querySelector('[data-i-reports-frame] iframe')?.contentWindow) {
+                    return;
+                }
                 if (event.data && event.data.type === 'i-reports:sort' && typeof event.data.field === 'string') {
                     $wire.sortBy(event.data.field);
-                }
-            });
-
-            {{-- 0.1.x: pages may dispatch "exportIframe" with a report url to open it in a new tab. --}}
-            window.addEventListener('exportIframe', (event) => {
-                const url = event.detail?.url ?? event.detail?.[0]?.url;
-                if (url) {
-                    window.open(url, '_blank');
                 }
             });
         </script>

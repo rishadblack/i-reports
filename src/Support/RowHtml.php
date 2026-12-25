@@ -26,6 +26,9 @@ class RowHtml
     /** @var array<int, string|null> The same for striped (even) rows. */
     protected array $stripedStyles = [];
 
+    /** @var array<int, string|null> CSS class per column when the page prints the column styles once. */
+    protected array $classes = [];
+
     protected string $tdStyle;
 
     protected string $trStyle;
@@ -47,11 +50,12 @@ class RowHtml
 
         foreach ($this->columns as $index => $column) {
             if ($column->getStyle() instanceof Closure) {
-                $this->staticStyles[$index] = $this->stripedStyles[$index] = null;
+                $this->staticStyles[$index] = $this->stripedStyles[$index] = $this->classes[$index] = null;
 
                 continue;
             }
 
+            $this->classes[$index] = $context->columnClass($column);
             $this->staticStyles[$index] = $this->mergeStyles($this->tdStyle, $column->applyStyle());
             $this->stripedStyles[$index] = $this->mergeStyles($this->mergeStyles($this->tdStyle, $this->zebraStyle), $column->applyStyle());
         }
@@ -98,9 +102,15 @@ class RowHtml
         $striped = $this->zebraStyle !== '' && ($this->rowIndex++ % 2 === 1);
         $styles = $striped ? $this->stripedStyles : $this->staticStyles;
         $base = $striped ? $this->mergeStyles($this->tdStyle, $this->zebraStyle) : $this->tdStyle;
-        $html = $this->trStyle === '' ? '<tr>' : '<tr style="'.e($this->trStyle).'">';
+        $html = '<tr'.($striped ? ' class="ir-z"' : '').($this->trStyle === '' ? '' : ' style="'.e($this->trStyle).'"').'>';
 
         foreach ($this->columns as $index => $column) {
+            if ($this->classes[$index] !== null) {
+                $html .= '<td class="'.$this->classes[$index].'">'.$column->render($row, $this->export).'</td>';
+
+                continue;
+            }
+
             $style = $styles[$index] ?? $this->mergeStyles($base, $column->applyStyle($row));
             $html .= '<td style="'.e($style).'">'.$column->render($row, $this->export).'</td>';
         }

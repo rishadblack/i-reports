@@ -1,5 +1,6 @@
 <?php
 
+use App\Livewire\Reports\CustomersReport;
 use App\Models\Customer;
 use Illuminate\Support\Facades\Blade;
 use Rishadblack\IReports\Helpers\ReportHelper;
@@ -157,7 +158,7 @@ it('renders rows for every visible column without per-cell components', function
         ->and($html)->not->toContain('Joined');
 });
 
-it('raises the memory limit for full exports only', function () {
+it('raises the memory limit for full exports only, and restores it afterwards', function () {
     seedCustomers();
     config()->set('i-reports.export_memory_limit', '2048M');
     $original = ini_get('memory_limit');
@@ -167,14 +168,21 @@ it('raises the memory limit for full exports only', function () {
         $this->get(reportUrl())->assertOk();
         expect(ini_get('memory_limit'))->toBe('512M');
 
+        $during = null;
+        CustomersReport::$whileRendering = function () use (&$during) {
+            $during = ini_get('memory_limit');
+        };
+
         $this->get(reportUrl(['export' => 'print']))->assertOk();
-        expect(ini_get('memory_limit'))->toBe('2048M');
+        expect($during)->toBe('2048M')
+            ->and(ini_get('memory_limit'))->toBe('512M');
 
         // Unlimited stays unlimited.
         ini_set('memory_limit', '-1');
         $this->get(reportUrl(['export' => 'print']))->assertOk();
         expect(ini_get('memory_limit'))->toBe('-1');
     } finally {
+        CustomersReport::$whileRendering = null;
         ini_set('memory_limit', (string) $original);
     }
 });

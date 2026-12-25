@@ -34,7 +34,7 @@ it('exports a report from the console with filters, search and sort', function (
         '--path' => 'cli',
     ])->assertSuccessful();
 
-    $files = Storage::disk('exports')->files('cli');
+    $files = Storage::disk('exports')->allFiles('cli');
     $content = Storage::disk('exports')->get($files[0]);
 
     expect($files)->toHaveCount(1)

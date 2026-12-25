@@ -48,7 +48,7 @@ it('saves, lists, applies and deletes presets for the signed-in user', function 
     expect($preset->user_id)->toBe((string) $user->id)
         ->and($preset->report)->toBe('customers')
         ->and($preset->name)->toBe('Khulna only')
-        ->and($preset->state['filters'])->toBe(['region' => 'north', 'city' => 'Khulna'])
+        ->and($preset->state['filters'])->toEqual(['region' => 'north', 'city' => 'Khulna'])
         ->and($preset->state['search'])->toBe('ali')
         ->and($preset->state['sort_field'])->toBe('amount');
 

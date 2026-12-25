@@ -51,11 +51,44 @@ trait WithReportViewer
     #[Url(as: 'hidden', except: [])]
     public array $hidden_columns = [];
 
+    /** False when the report never counts its rows (count mode "none"); total is then what is known so far. */
+    #[Locked]
+    public bool $total_known = true;
+
+    /** The iframe URL and the state it shows. It stays the same until that state changes, so the iframe does not reload. */
+    #[Locked]
+    public string $frame_url = '';
+
+    #[Locked]
+    public string $frame_key = '';
+
     protected ?BaseReportController $reportInstance = null;
+
+    /** Count again instead of using the cached total. */
+    protected bool $freshTotals = false;
+
+    /** Whether this request also changed properties, so the page itself is out of date. */
+    protected bool $receivedUpdates = false;
 
     protected bool $totalsSynced = false;
 
-    #[Computed]
+    /**
+     * Permission is checked on every request, not only when the viewer opens: it may have been
+     * withdrawn while the page stayed open. On a new instance, because the browser's changes are
+     * not applied yet and the report caches its columns and filters.
+     */
+    public function hydrateWithReportViewer(): void
+    {
+        $this->requestHelper()->storeGlobally();
+
+        abort_unless(app($this->findReportClass($this->report))->authorize(), 403);
+    }
+
+    public function updatedWithReportViewer(): void
+    {
+        $this->receivedUpdates = true;
+    }
+
     public function requestHelper(): RequestHelper
     {
         return new RequestHelper([
@@ -77,9 +110,15 @@ trait WithReportViewer
     {
         $this->syncTotals();
 
-        return route('i-reports.view', [
-            'token' => $this->requestHelper()->generateToken(),
-        ]);
+        $request = $this->requestHelper();
+        $key = hash('sha256', (string) json_encode($request->toArray()));
+
+        if ($this->frame_url === '' || $this->frame_key !== $key) {
+            $this->frame_key = $key;
+            $this->frame_url = route('i-reports.view', ['token' => $request->generateToken()]);
+        }
+
+        return $this->frame_url;
     }
 
     #[Computed]
@@ -125,15 +164,52 @@ trait WithReportViewer
             return;
         }
 
-        $this->total = $this->getReportInstance()->total();
-        $this->last_page = max(1, (int) ceil($this->total / max(1, (int) $this->per_page)));
-        $this->page = max(1, min($this->page, $this->last_page));
+        $report = $this->getReportInstance();
+        $perPage = max(1, (int) $this->per_page);
+        $this->total_known = $report->getCountMode() !== 'none';
+
+        if ($this->total_known) {
+            $this->total = $report->viewerTotal($this->freshTotals);
+            $this->last_page = max(1, (int) ceil($this->total / $perPage));
+            $this->page = max(1, min($this->page, $this->last_page));
+        } else {
+            $this->syncUncountedPage($report, $perPage);
+        }
+
+        $this->freshTotals = false;
         $this->totalsSynced = true;
+    }
+
+    /**
+     * Without a count, look one row past the current page to know whether there is a next one.
+     */
+    protected function syncUncountedPage(BaseReportController $report, int $perPage): void
+    {
+        $this->page = max(1, $this->page);
+        $rows = $report->countUpTo(($this->page - 1) * $perPage, $perPage + 1);
+
+        if ($rows === 0 && $this->page > 1) {
+            $this->page = 1;
+            $rows = $report->countUpTo(0, $perPage + 1);
+        }
+
+        $this->total = ($this->page - 1) * $perPage + $rows;
+        $this->last_page = $rows > $perPage ? $this->page + 1 : $this->page;
+    }
+
+    /**
+     * Read everything again: a new count, and a new URL so the iframe reloads.
+     */
+    protected function refreshReport(): void
+    {
+        $this->totalsSynced = false;
+        $this->freshTotals = true;
+        $this->frame_key = '';
     }
 
     protected function updatePaginationInfo(): void
     {
-        $this->totalsSynced = false;
+        $this->refreshReport();
         $this->syncTotals();
     }
 

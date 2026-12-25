@@ -8,6 +8,7 @@
     <title>{{ $title }}</title>
     <style>
         @include('i-reports::partials.styles')
+        {!! $columnCss !!}
         @include('i-reports::partials.print-page')
     </style>
 </head>

@@ -20,6 +20,11 @@ class PruneExportsCommand extends Command
     {
         $days = (int) ($this->option('days') ?? config('i-reports.queue.keep_days', 7));
         $count = 0;
+        $stale = QueuedExport::failStale();
+
+        if ($stale > 0) {
+            $this->components->warn("Marked {$stale} stuck export(s) as failed.");
+        }
 
         QueuedExport::query()
             ->where('created_at', '<', now()->subDays(max(0, $days)))

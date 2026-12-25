@@ -39,7 +39,7 @@ it('leaves distinct and raw aggregate selects without the primary key', function
     'distinct' => [fn () => Customer::query()->distinct()->select('customers.city'), false],
     'raw aggregate' => [fn () => Customer::query()->select(DB::raw('SUM(customers.amount) as total')), false],
     'grouped' => [fn () => Customer::query()->select('customers.city')->groupBy('customers.city'), false],
-]);
+])->group('sqlite');
 
 it('gives custom header views the report and header titles when streaming', function (string $export) {
     config()->set('i-reports.stream_threshold', 0);
@@ -62,5 +62,6 @@ it('orders chunked exports by their own columns so strict mysql accepts them', f
     'grouped' => [fn () => Customer::query()->select('customers.city')->groupBy('customers.city'), 'order by "customers"."city" asc'],
     'distinct' => [fn () => Customer::query()->distinct()->select('customers.city as town'), 'order by "customers"."city" asc'],
     'plain' => [fn () => Customer::query(), 'order by "customers"."id" asc'],
-    'already ordered' => [fn () => Customer::query()->orderBy('name'), 'order by "name" asc'],
-]);
+    'already ordered' => [fn () => Customer::query()->orderBy('name'), 'order by "name" asc, "customers"."id" asc'],
+    'already ordered by the key' => [fn () => Customer::query()->orderBy('customers.id', 'desc'), 'order by "customers"."id" desc'],
+])->group('sqlite');

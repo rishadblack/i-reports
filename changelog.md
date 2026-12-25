@@ -2,6 +2,55 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.0.0] - 2026-12-25
+
+Requires PHP 8.4, Laravel 13, Livewire 4 and Laravel Excel 4. See [upgrade.md](upgrade.md) before updating.
+
+### Security
+
+- Queued exports run as the user who asked for them. A worker kept the user of its previous job, so an export could
+  contain another user's rows. Guests are handled the same way, and an export of a deleted user fails.
+- The viewer checks `authorize()` on every request, not only when it opens.
+
+### Added
+
+- Failed exports have a **Try again** button. Exports a crashed worker left behind are marked failed
+  (`queue.stale_after`, `queue.stale_queued_after`).
+- `queue.max_pending_per_user`, and the same export is not queued twice while it is on its way.
+- `count` config and `setCountMode()`: `cached` (default), `exact` or `none` (Previous / Next without a total).
+- Excel files from `excel_stream_threshold` rows (default 10,000) are written row by row with OpenSpout.
+- `pdf_max_rows` (default 20,000): larger reports are pointed to Excel or CSV.
+- `queue.timeout`, `print.link_ttl`.
+
+### Changed
+
+- `viewer_mode` defaults to `inline`.
+- Export progress refreshes in a Livewire island: no count, no report query, no iframe reload.
+- The iframe URL stays the same until the report changes.
+- Exports read the sorted keys once and fetch rows by key, and load relations only when a callback or `map()` can use them.
+- Viewer and print pages use one CSS class per column instead of a style on every cell.
+- Every export is stored in a folder of its own and only once it is complete.
+- Memory and time limits raised for an export are restored afterwards.
+- Date filters compare the plain column with a range, so an index on it can be used.
+- `pdf_chunk_size` defaults to 250.
+
+### Fixed
+
+- Relation columns no longer drop or repeat rows, and respect soft deletes, global scopes, conditions on the relation
+  and `latestOfMany()`.
+- Totals and counts are read from the same query as the rows: `additionalQuery()`, `GROUP BY`, `HAVING` and `DISTINCT` included.
+- Totals of a relation column the user has hidden no longer fail.
+- Rows with equal sort values are no longer repeated or skipped between pages.
+- Groups stay in one piece when the user sorts by another column.
+- Search and text filters ignore case on PostgreSQL and treat `%` and `_` as ordinary characters.
+- Links between print parts work for as long as the page stays open (`print.link_ttl`).
+- CSV values with a backslash before a quote stay in one cell.
+
+### Removed
+
+- PHP 8.3, Laravel 11 and 12, Livewire 3 and Laravel Excel 3.1.
+- The 0.1.x `exportIframe` browser event, and the `event[0].url` shape of `exportEvent` (use `event.url`).
+
 ## [2.1.3] - 2026-12-10
 
 ### Added

@@ -4,6 +4,7 @@ namespace Rishadblack\IReports\View\Components;
 
 use Illuminate\Contracts\View\View;
 use Rishadblack\IReports\BaseReportController;
+use Rishadblack\IReports\Support\ColumnStyles;
 
 class Layout extends BaseComponent
 {
@@ -48,7 +49,16 @@ class Layout extends BaseComponent
             $this->title .= ' ('.__('part :part of :parts', ['part' => $printPart['part'], 'parts' => $printPart['parts']]).')';
         }
 
+        $columnCss = '';
+
+        // Before the slot renders its rows, so they know the page carries the column styles.
+        if (in_array($this->context()->getExport(), ['view', 'inline', 'print'], true) && ColumnStyles::printedBy('i-reports::components.layout')) {
+            $this->context()->useColumnClasses();
+            $columnCss = (new ColumnStyles($this->context()))->css();
+        }
+
         return view('i-reports::components.layout', [
+            'columnCss' => $columnCss,
             'headerTitle' => $this->context()->getHeaderTitle(),
             'branding' => $branding,
             'printPart' => $printPart,

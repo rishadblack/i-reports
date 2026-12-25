@@ -36,11 +36,18 @@ it('is registered with livewire and loads the report settings', function () {
         ->assertSet('per_page', 2)
         ->assertSet('total', 3)
         ->assertSet('last_page', 2)
-        ->assertSet('mode', 'iframe')
+        ->assertSet('mode', 'inline')
         ->assertSet('filter_list.0.name', 'city')
         ->assertSet('filter_list.7.depends_on', 'country_id')
         ->assertSet('filters.region', 'north')
         ->assertSee('Showing 1–2 of 3 results')
+        ->assertSee('Alice')
+        ->assertDontSeeHtml('/view?token=');
+});
+
+it('still renders the report in an iframe when asked to', function () {
+    Livewire::test('i-reports.report-viewer', ['report' => 'customers', 'mode' => 'iframe'])
+        ->assertSet('mode', 'iframe')
         ->assertSeeHtml('/view?token=');
 });
 
@@ -347,7 +354,7 @@ it('renders the report inline with one count and one select per interaction', fu
         ->and($queries->filter(fn ($sql) => str_starts_with($sql, 'select') && str_contains($sql, 'from "customers"') && ! str_contains($sql, 'count(') && ! str_contains($sql, 'sum('))->count())->toBe(1);
 
     $component->call('sortBy', 'name')->assertSeeHtml('&#9650;')->assertSeeHtml("wire:click.prevent=\"sortBy('name')\"");
-});
+})->group('sqlite');
 
 it('covers the iframe with placeholder rows and a reload spinner until the report has loaded', function () {
     Livewire::test(ReportViewer::class, ['report' => 'customers', 'mode' => 'iframe'])

@@ -8,6 +8,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Rishadblack\IReports\Events\ReportExportUpdated;
+use Rishadblack\IReports\Exceptions\ExportCancelled;
+use Rishadblack\IReports\Exports\ReportExporter;
 use Throwable;
 
 /**
@@ -27,6 +29,7 @@ use Throwable;
  * @property Carbon|null $started_at
  * @property Carbon|null $finished_at
  * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  */
 class QueuedExport extends Model
 {
@@ -37,6 +40,18 @@ class QueuedExport extends Model
     public const READY = 'ready';
 
     public const FAILED = 'failed';
+
+    /** Seconds between two heartbeats of a running export. */
+    protected const HEARTBEAT_SECONDS = 15;
+
+    /** Seconds without a heartbeat after which a running export no longer counts as alive. */
+    protected const ALIVE_SECONDS = 60;
+
+    /** @var array<string, array{0: string, 1: int, 2: string}> Config key, default seconds and message per status. */
+    protected const STALE = [
+        self::PROCESSING => ['stale_after', 900, 'The export stopped before it finished. Please try again.'],
+        self::QUEUED => ['stale_queued_after', 86400, 'The export was never started. Is a queue worker running?'],
+    ];
 
     protected $guarded = [];
 
@@ -111,16 +126,91 @@ class QueuedExport extends Model
         $this->broadcastStatus();
     }
 
-    public function markReady(string $path): void
+    /**
+     * Publish the finished file. False when the user removed the export in the meantime.
+     */
+    public function markReady(string $path): bool
     {
+        if (! static::query()->whereKey($this->getKey())->exists()) {
+            return false;
+        }
+
         $this->forceFill([
             'status' => self::READY,
             'path' => $path,
             'file_name' => basename($path),
             'size' => Storage::disk($this->disk)->size($path),
+            'error' => null,
             'finished_at' => now(),
         ])->save();
         $this->broadcastStatus();
+
+        return true;
+    }
+
+    /**
+     * Called while the export runs: shows it is still alive, and stops it when the user removed it.
+     *
+     * @throws ExportCancelled
+     */
+    public function heartbeat(): void
+    {
+        if ($this->updated_at !== null && $this->updated_at->gt(now()->subSeconds(self::HEARTBEAT_SECONDS))) {
+            return;
+        }
+
+        $this->forceFill(['updated_at' => now()]);
+
+        if (static::query()->whereKey($this->getKey())->update(['updated_at' => $this->updated_at]) === 0) {
+            throw new ExportCancelled('The export was removed while it was being generated.');
+        }
+
+        $this->syncOriginalAttribute('updated_at');
+    }
+
+    public function isAlive(): bool
+    {
+        return $this->status === self::PROCESSING && $this->updated_at !== null && $this->updated_at->gt(now()->subSeconds(self::ALIVE_SECONDS));
+    }
+
+    /**
+     * Waiting or running for longer than config allows without a sign of life.
+     */
+    public function isStale(): bool
+    {
+        [$key, $default] = self::STALE[$this->status] ?? [null, 0];
+        $seconds = $key === null ? 0 : (int) config("i-reports.queue.{$key}", $default);
+
+        return $seconds > 0 && $this->updated_at !== null && $this->updated_at->lt(now()->subSeconds($seconds));
+    }
+
+    /**
+     * Mark exports failed that nothing works on any more: a worker that crashed or was killed never
+     * reports back, and a queue without a worker never starts.
+     */
+    public static function failStale(?string $owner = null): int
+    {
+        $count = 0;
+
+        foreach (self::STALE as $status => [$key, $default, $message]) {
+            $seconds = (int) config("i-reports.queue.{$key}", $default);
+
+            if ($seconds <= 0) {
+                continue;
+            }
+
+            static::query()
+                ->where('status', $status)
+                ->where('updated_at', '<', now()->subSeconds($seconds))
+                ->when($owner !== null, fn (Builder $query) => $query->where('owner', $owner))
+                ->get()
+                ->each(function (QueuedExport $export) use ($message, &$count): void {
+                    $export->markFailed($message);
+                    $count++;
+                });
+        }
+
+        return $count;
     }
 
     public function markFailed(Throwable|string $error): void
@@ -138,6 +228,7 @@ class QueuedExport extends Model
     {
         if ($this->path !== null && Storage::disk($this->disk)->exists($this->path)) {
             Storage::disk($this->disk)->delete($this->path);
+            ReportExporter::deleteEmptyFolder($this->disk, $this->path);
         }
 
         $this->delete();

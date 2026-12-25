@@ -35,6 +35,9 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
     /** @var array<string, mixed>|null */
     protected ?array $branding = null;
 
+    /** @var SupportCollection<int, Column>|null */
+    protected ?SupportCollection $columns = null;
+
     public function __construct(
         protected BaseReportController $report,
         protected string $format = 'xlsx',
@@ -53,7 +56,7 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
 
         foreach ($this->report->exportRows($chunkSize)->chunk($chunkSize) as $chunk) {
             foreach ($this->report->map(new Collection($chunk->all())) as $row) {
-                yield $this->counted($columns->map(fn (Column $column) => $this->cellValue($column, $row))->all());
+                yield $this->counted(array_map(fn (Column $column) => $this->cellValue($column, $row), $columns->all()));
             }
         }
 
@@ -86,41 +89,83 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
     {
         return [
             AfterSheet::class => function (AfterSheet $event) {
-                $columns = $this->columns();
-                $formats = [];
-                $alignments = [];
-                $widths = $this->widths;
-
-                foreach ($columns->values() as $index => $column) {
-                    $position = $index + 1;
-
-                    if (in_array($column->getType(), ['number', 'money'], true)) {
-                        $decimals = (int) ($column->getTypeOptions()['decimals'] ?? 2);
-                        $formats[$position] = '#,##0'.($decimals > 0 ? '.'.str_repeat('0', $decimals) : '');
-                    } elseif ($this->isExcelDate($column)) {
-                        $formats[$position] = self::excelDateFormat((string) ($column->getTypeOptions()['format'] ?? 'Y-m-d'));
-                        $widths[$position] = max($widths[$position] ?? 0, strlen($formats[$position]) + 2);
-                        $alignments[$position] = $column->getAlign() ?? 'center';
-                    }
-
-                    if ($column->getAlign() !== null && ! isset($alignments[$position])) {
-                        $alignments[$position] = $column->getAlign();
-                    }
-                }
-
                 (new ExcelSheetStyler)->apply(
                     $event->sheet->getDelegate(),
                     $this->branding(),
-                    $columns->count(),
+                    $this->columns()->count(),
                     $this->rowCount,
                     $this->hasTotalRow,
-                    $widths,
-                    $formats,
+                    $this->widths(),
+                    $this->numberFormats(),
                     $this->report->getOrientation(),
-                    $alignments,
+                    $this->alignments(),
                 );
             },
         ];
+    }
+
+    public function hasTotalRow(): bool
+    {
+        return $this->hasTotalRow;
+    }
+
+    /**
+     * Excel number format per column (1-based).
+     *
+     * @return array<int, string>
+     */
+    public function numberFormats(): array
+    {
+        $formats = [];
+
+        foreach ($this->columns() as $index => $column) {
+            if (in_array($column->getType(), ['number', 'money'], true)) {
+                $decimals = (int) ($column->getTypeOptions()['decimals'] ?? 2);
+                $formats[$index + 1] = '#,##0'.($decimals > 0 ? '.'.str_repeat('0', $decimals) : '');
+            } elseif ($this->isExcelDate($column)) {
+                $formats[$index + 1] = self::excelDateFormat((string) ($column->getTypeOptions()['format'] ?? 'Y-m-d'));
+            }
+        }
+
+        return $formats;
+    }
+
+    /**
+     * Horizontal alignment per column (1-based); dates are centred unless the column says otherwise.
+     *
+     * @return array<int, string>
+     */
+    public function alignments(): array
+    {
+        $alignments = [];
+
+        foreach ($this->columns() as $index => $column) {
+            $align = $column->getAlign() ?? ($this->isExcelDate($column) ? 'center' : null);
+
+            if ($align !== null) {
+                $alignments[$index + 1] = $align;
+            }
+        }
+
+        return $alignments;
+    }
+
+    /**
+     * Character width per column (1-based) of the rows generated so far.
+     *
+     * @return array<int, int>
+     */
+    public function widths(): array
+    {
+        $widths = $this->widths;
+
+        foreach ($this->columns() as $index => $column) {
+            if ($this->isExcelDate($column)) {
+                $widths[$index + 1] = max($widths[$index + 1] ?? 0, strlen($this->numberFormats()[$index + 1]) + 2);
+            }
+        }
+
+        return $widths;
     }
 
     /**
@@ -193,7 +238,10 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
 
     public function title(): string
     {
-        return mb_substr(preg_replace('/[\\\\\/\?\*\[\]:]/', ' ', $this->report->getReportTitle()) ?? 'Report', 0, 31);
+        $title = mb_substr(preg_replace('/[\\\\\/\?\*\[\]:]/', ' ', $this->report->getReportTitle()) ?? 'Report', 0, 31);
+
+        // Excel keeps the sheet name "History" for itself.
+        return strcasecmp($title, 'History') === 0 ? $title.' report' : $title;
     }
 
     /**
@@ -219,7 +267,7 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
     /**
      * @return array<string, mixed>
      */
-    protected function branding(): array
+    public function branding(): array
     {
         return $this->branding ??= $this->report->branding($this->report->total());
     }
@@ -227,8 +275,8 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
     /**
      * @return SupportCollection<int, Column>
      */
-    protected function columns(): SupportCollection
+    public function columns(): SupportCollection
     {
-        return $this->report->getVisibleColumns($this->format)->reject(fn (Column $column) => $column->isCustom() && $column->getFormat() === null && $column->getExportFormat() === null)->values();
+        return $this->columns ??= $this->report->getVisibleColumns($this->format)->reject(fn (Column $column) => $column->isCustom() && $column->getFormat() === null && $column->getExportFormat() === null)->values();
     }
 }

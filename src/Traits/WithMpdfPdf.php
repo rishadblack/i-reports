@@ -6,6 +6,7 @@ use Illuminate\Http\Response;
 use Mpdf\HTMLParserMode;
 use Mpdf\Mpdf;
 use Mpdf\Output\Destination;
+use Rishadblack\IReports\Exceptions\ExportTooLarge;
 use Rishadblack\IReports\Exports\ChunkedReportWriter;
 
 trait WithMpdfPdf
@@ -66,12 +67,35 @@ trait WithMpdfPdf
     public function pdfContent(): string
     {
         $this->publishToContext();
+        $this->ensurePdfIsReasonable();
 
         if ($this->shouldStream()) {
             return app(ChunkedReportWriter::class)->pdf($this);
         }
 
         return $this->renderPdf($this->getViewName(), $this->viewData(true));
+    }
+
+    /**
+     * Stop a PDF nobody can wait for or open: mPDF needs several seconds per 1,000 rows.
+     */
+    protected function ensurePdfIsReasonable(): void
+    {
+        $limit = $this->getPdfMaxRows();
+
+        if ($limit > 0 && $this->total() > $limit) {
+            throw new ExportTooLarge(self::pdfTooLargeMessage($this->total(), $limit));
+        }
+    }
+
+    public function getPdfMaxRows(): int
+    {
+        return max(0, (int) config('i-reports.pdf_max_rows', 20000));
+    }
+
+    public static function pdfTooLargeMessage(int $rows, int $limit): string
+    {
+        return __('This report has :rows rows; a PDF is limited to :limit. Use Excel or CSV, or filter the report first.', ['rows' => number_format($rows), 'limit' => number_format($limit)]);
     }
 
     /**

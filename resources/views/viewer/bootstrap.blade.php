@@ -13,10 +13,10 @@
         'xlsx' => '<path d="M5.884 6.68a.5.5 0 1 0-.768.64L7.349 10l-2.233 2.68a.5.5 0 0 0 .768.64L8 10.781l2.116 2.54a.5.5 0 0 0 .768-.641L8.651 10l2.233-2.68a.5.5 0 0 0-.768-.64L8 9.219l-2.116-2.54z"/><path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2M9.5 3A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h5.5z"/>',
         'csv' => '<path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5zm-3 0A1.5 1.5 0 0 1 9.5 3V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4.5z"/><path d="M4.5 12.5A.5.5 0 0 1 5 12h3a.5.5 0 0 1 0 1H5a.5.5 0 0 1-.5-.5m0-2A.5.5 0 0 1 5 10h6a.5.5 0 0 1 0 1H5a.5.5 0 0 1-.5-.5m0-2A.5.5 0 0 1 5 8h6a.5.5 0 0 1 0 1H5a.5.5 0 0 1-.5-.5"/>',
     ];
-    $activeFilters = $this->activeFilters();
-    $filterCount = $this->activeFilterCount();
+    $activeFilters = $this->activeFilters;
+    $filterCount = $this->activeFilterCount;
     $pageSetupEnabled = $this->pageSetupEnabled();
-    $pageSetupDefaults = $pageSetupEnabled ? $this->pageSetupOptions()['defaults'] : [];
+    $pageSetupDefaults = $pageSetupEnabled ? $this->pageSetupOptions['defaults'] : [];
 @endphp
 
 <div class="i-reports-viewer card border-0 shadow-sm overflow-hidden"
@@ -28,9 +28,13 @@
     <div class="card-header bg-body border-bottom px-3 py-3">
         <div class="d-flex flex-wrap align-items-center gap-3">
             <div class="me-auto">
-                <h2 class="h5 fw-semibold mb-0">{{ $this->reportTitle() }}</h2>
+                <h2 class="h5 fw-semibold mb-0">{{ $this->reportTitle }}</h2>
                 <div class="small text-body-secondary">
-                    {{ number_format($total) }} {{ $total === 1 ? 'record' : 'records' }}
+                    @if ($total_known)
+                        {{ number_format($total) }} {{ $total === 1 ? 'record' : 'records' }}
+                    @else
+                        Page {{ number_format($page) }}
+                    @endif
                     @if ($filterCount > 0)
                         &middot; {{ $filterCount }} {{ $filterCount === 1 ? 'filter' : 'filters' }} applied
                     @endif
@@ -43,7 +47,7 @@
                         Saved views
                     </button>
                     <div class="dropdown-menu dropdown-menu-end shadow-sm p-2" x-bind:class="{ 'show': presetsOpen }" style="right: 0; left: auto; min-width: 260px;">
-                        @forelse ($this->presets() as $preset)
+                        @forelse ($this->presets as $preset)
                             <div class="d-flex align-items-center gap-1">
                                 <button type="button" class="dropdown-item rounded flex-grow-1" wire:click="applyPreset({{ $preset['id'] }})" x-on:click="presetsOpen = false">{{ $preset['name'] }}</button>
                                 <button type="button" class="btn btn-sm btn-link text-danger p-1" wire:click="deletePreset({{ $preset['id'] }})" aria-label="Delete {{ $preset['name'] }}">&times;</button>
@@ -111,9 +115,9 @@
                 </button>
             @endif
 
-            @if (count($this->hideableColumns()) > 0)
+            @if (count($this->hideableColumns) > 0)
                 @php
-                    $columnChoices = $this->hideableColumns();
+                    $columnChoices = $this->hideableColumns;
                     $hiddenCount = count(array_filter($columnChoices, fn ($choice) => ! $choice['visible']));
                 @endphp
                 <div class="dropdown" x-on:click.outside="columnsOpen = false">
@@ -141,12 +145,12 @@
                 </div>
             @endif
 
-            @if (count($this->sortableColumns()) > 0)
+            @if (count($this->sortableColumns) > 0)
                 <div class="input-group input-group-sm w-auto">
                     <span class="input-group-text bg-body">Sort</span>
                     <select wire:model.live="sort_field" class="form-select" aria-label="Sort by">
                         <option value="">Default order</option>
-                        @foreach ($this->sortableColumns() as $sortable)
+                        @foreach ($this->sortableColumns as $sortable)
                             <option value="{{ $sortable['name'] }}">{{ $sortable['title'] }}</option>
                         @endforeach
                     </select>
@@ -190,64 +194,7 @@
             </div>
         @endif
 
-        @php
-            $recentExports = $this->recentExports();
-            $statusBadges = [
-                'queued' => ['Queued', 'text-bg-secondary'],
-                'processing' => ['Preparing…', 'text-bg-warning'],
-                'ready' => ['Ready', 'text-bg-success'],
-                'failed' => ['Failed', 'text-bg-danger'],
-            ];
-        @endphp
-
-        @if ($export_message !== '' || count($recentExports) > 0)
-            <div class="mt-2 border rounded bg-body" @if ($this->hasPendingExports() && $realtime === 'poll') wire:poll.{{ max(1, (int) config('i-reports.queue.poll_seconds', 3)) }}s="refreshExports" @endif>
-                @if ($this->hasPendingExports() && $realtime === 'broadcast')
-                    {{-- Socket mode: updates arrive over Echo. Poll slowly as a safety net, or at the normal
-                         rate when this page has no window.Echo or the user cannot join a private channel. --}}
-                    <div class="d-none" data-i-reports-fallback-poll wire:key="fallback-poll-{{ implode('-', $pending_export_ids) }}"
-                        x-data="{
-                            timer: null,
-                            init() {
-                                const live = {{ $this->canListenForBroadcasts() ? 'true' : 'false' }} && typeof window.Echo !== 'undefined';
-                                const seconds = live ? {{ max(5, (int) config('i-reports.queue.fallback_poll_seconds', 30)) }} : {{ max(1, (int) config('i-reports.queue.poll_seconds', 3)) }};
-                                this.timer = setInterval(() => $wire.refreshExports(), seconds * 1000);
-                            },
-                            destroy() { clearInterval(this.timer); },
-                        }"></div>
-                @endif
-
-                @if ($export_message !== '')
-                    <div class="d-flex align-items-center gap-2 px-3 py-2 small border-bottom text-body-secondary" role="status">
-                        @if ($this->hasPendingExports())
-                            <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
-                        @endif
-                        {{ $export_message }}
-                    </div>
-                @endif
-
-                @if (count($recentExports) > 0)
-                    <ul class="list-group list-group-flush small" aria-label="Background exports">
-                        @foreach ($recentExports as $queued)
-                            <li class="list-group-item d-flex flex-wrap align-items-center gap-2 py-2" wire:key="export-{{ $queued['id'] }}">
-                                <span class="fw-semibold text-uppercase" style="width: 3rem;">{{ $queued['format'] }}</span>
-                                <span class="badge {{ $statusBadges[$queued['status']][1] ?? 'text-bg-light' }}">{{ $statusBadges[$queued['status']][0] ?? $queued['status'] }}</span>
-                                <span class="text-body-secondary">{{ $queued['created'] }}@if ($queued['size']) &middot; {{ $queued['size'] }}@endif</span>
-                                @if ($queued['error'])
-                                    <span class="text-danger text-truncate" style="max-width: 320px;" title="{{ $queued['error'] }}">{{ $queued['error'] }}</span>
-                                @endif
-                                <span class="ms-auto d-flex gap-1">
-                                    @if ($queued['url'])
-                                        <a href="{{ $queued['url'] }}" class="btn btn-sm btn-success py-0" data-download="{{ $queued['id'] }}">Download</a>
-                                    @endif
-                                    <button type="button" class="btn btn-sm btn-link text-body-secondary py-0" wire:click="dismissExport({{ $queued['id'] }})" aria-label="Remove export">&times;</button>
-                                </span>
-                            </li>
-                        @endforeach
-                    </ul>
-                @endif
-            </div>
-        @endif
+        @include('i-reports::viewer.exports')
     </div>
 
     {{-- Report body with loading overlay --}}
@@ -295,7 +242,7 @@
                         <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading…</span></div>
                     </div>
                 </div>
-                <iframe x-ref="frame" x-on:load="frameState = 'ready'" src="{{ $reportUrl }}" title="{{ $this->reportTitle() }}" class="d-block w-100 border-0 bg-body" style="height: calc(100vh - 300px); min-height: 420px;"></iframe>
+                <iframe x-ref="frame" x-on:load="frameState = 'ready'" src="{{ $reportUrl }}" title="{{ $this->reportTitle }}" class="d-block w-100 border-0 bg-body" style="height: calc(100vh - 300px); min-height: 420px;"></iframe>
             </div>
         @else
             <div class="i-reports-inline table-responsive p-2">
@@ -310,8 +257,12 @@
         <div class="card-footer bg-body px-3 py-2">
             <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
                 <div class="small text-body-secondary text-nowrap">
-                    Showing {{ $this->showingFrom() }}–{{ $this->showingTo() }} of {{ $total }} results
-                    <span class="d-none d-sm-inline">&middot; Page {{ $page }} of {{ $last_page }}</span>
+                    @if ($total_known)
+                        Showing {{ $this->showingFrom }}–{{ $this->showingTo }} of {{ $total }} results
+                        <span class="d-none d-sm-inline">&middot; Page {{ $page }} of {{ $last_page }}</span>
+                    @else
+                        Showing {{ $this->showingFrom }}–{{ $this->showingTo }}
+                    @endif
                 </div>
 
                 <div class="d-flex flex-wrap align-items-center gap-2">
@@ -323,7 +274,7 @@
                             <li class="page-item @if ($page <= 1) disabled @endif">
                                 <button type="button" class="page-link" wire:click="prevPage" @disabled($page <= 1) aria-label="Previous page">Prev</button>
                             </li>
-                            @foreach ($this->pageWindow() as $number)
+                            @foreach ($total_known ? $this->pageWindow : [$page] as $number)
                                 @if ($number === null)
                                     <li class="page-item disabled"><span class="page-link">…</span></li>
                                 @else
@@ -335,16 +286,20 @@
                             <li class="page-item @if ($page >= $last_page) disabled @endif">
                                 <button type="button" class="page-link" wire:click="nextPage" @disabled($page >= $last_page) aria-label="Next page">Next</button>
                             </li>
-                            <li class="page-item @if ($page >= $last_page) disabled @endif">
-                                <button type="button" class="page-link" wire:click="lastPage" @disabled($page >= $last_page) aria-label="Last page">Last</button>
-                            </li>
+                            @if ($total_known)
+                                <li class="page-item @if ($page >= $last_page) disabled @endif">
+                                    <button type="button" class="page-link" wire:click="lastPage" @disabled($page >= $last_page) aria-label="Last page">Last</button>
+                                </li>
+                            @endif
                         </ul>
                     </nav>
 
-                    <form wire:submit="goToPage" class="input-group input-group-sm" style="width: 120px;">
-                        <input type="number" min="1" max="{{ $last_page }}" wire:model="page" class="form-control" aria-label="Go to page" />
-                        <button id="i-reports-go-button" class="btn btn-outline-secondary" type="submit">Go</button>
-                    </form>
+                    @if ($total_known)
+                        <form wire:submit="goToPage" class="input-group input-group-sm" style="width: 120px;">
+                            <input type="number" min="1" max="{{ $last_page }}" wire:model="page" class="form-control" aria-label="Go to page" />
+                            <button id="i-reports-go-button" class="btn btn-outline-secondary" type="submit">Go</button>
+                        </form>
+                    @endif
                 </div>
             </div>
         </div>
@@ -365,7 +320,7 @@
                     <div class="modal-header">
                         <div>
                             <h5 class="modal-title fw-semibold" id="i-reports-filter-title">Filters</h5>
-                            <div class="small text-body-secondary">Narrow down {{ $this->reportTitle() }}</div>
+                            <div class="small text-body-secondary">Narrow down {{ $this->reportTitle }}</div>
                         </div>
                         <button type="button" class="btn-close" aria-label="Close" x-on:click="filtersOpen = false; $wire.discardFilters()"></button>
                     </div>
