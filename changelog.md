@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-25
 
 Requires PHP 8.4, Laravel 13, Livewire 4 and Laravel Excel 4. See [upgrade.md](upgrade.md) before updating.
 
@@ -44,6 +44,7 @@ Requires PHP 8.4, Laravel 13, Livewire 4 and Laravel Excel 4. See [upgrade.md](u
 - Groups stay in one piece when the user sorts by another column.
 - Search and text filters ignore case on PostgreSQL and treat `%` and `_` as ordinary characters.
 - Links between print parts work for as long as the page stays open (`print.link_ttl`).
+- CSV values with a backslash before a quote stay in one cell.
 
 ### Removed
 
