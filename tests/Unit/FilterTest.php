@@ -47,19 +47,19 @@ it('applies default constraints on the column', function (Filter $filter, mixed 
     'text like' => [Filter::make('N', 'n')->text()->column('customers.name'), 'al', 'select * from "customers" where "customers"."name" like ?', ['%al%']],
     'select equals' => [Filter::make('N', 'n')->select()->column('customers.city'), 'Dhaka', 'select * from "customers" where "customers"."city" = ?', ['Dhaka']],
     'multi in' => [Filter::make('N', 'n')->multiSelect()->column('customers.city'), ['a', 'b'], 'select * from "customers" where "customers"."city" in (?, ?)', ['a', 'b']],
-    'date' => [Filter::make('N', 'n')->date()->column('customers.joined_at'), '2024-01-05', 'select * from "customers" where strftime(\'%Y-%m-%d\', "customers"."joined_at") = cast(? as text)', ['2024-01-05']],
+    'date' => [Filter::make('N', 'n')->date()->column('customers.joined_at'), '2024-01-05', 'select * from "customers" where "customers"."joined_at" >= ? and "customers"."joined_at" < ?', ['2024-01-05', '2024-01-06']],
     'number range' => [Filter::make('N', 'n')->numberRange()->column('customers.amount'), ['from' => '1', 'to' => '9'], 'select * from "customers" where "customers"."amount" >= ? and "customers"."amount" <= ?', [1, 9]],
     'boolean' => [Filter::make('N', 'n')->boolean()->column('customers.active'), 'true', 'select * from "customers" where "customers"."active" = ?', ['1']],
     'nothing when empty' => [Filter::make('N', 'n')->text()->column('customers.name'), '', 'select * from "customers"', []],
     'nothing without column' => [Filter::make('N', 'n')->text(), 'x', 'select * from "customers"', []],
-]);
+])->group('sqlite');
 
 it('applies a date range on both edges', function () {
     [$sql, $bindings] = filterSql(Filter::make('N', 'n')->dateRange()->column('customers.joined_at'), ['from' => '2024-01-01', 'to' => '2024-01-31']);
 
-    expect($sql)->toContain('>= cast(? as text)')->toContain('<= cast(? as text)')
-        ->and($bindings)->toBe(['2024-01-01', '2024-01-31']);
-});
+    expect($sql)->toBe('select * from "customers" where "customers"."joined_at" >= ? and "customers"."joined_at" < ?')
+        ->and($bindings)->toBe(['2024-01-01', '2024-02-01']);
+})->group('sqlite');
 
 it('passes the sanitised value and the filter to callbacks', function () {
     $received = [];

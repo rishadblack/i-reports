@@ -122,16 +122,17 @@ it('refreshes and announces a ready export when the socket message arrives', fun
     $component = Livewire::test(ReportViewer::class, ['report' => 'customers'])->call('queueExport', 'pdf');
     $export = QueuedExport::sole();
 
-    $component->assertSet('pending_export_ids', [$export->id])->assertSee('Queued');
+    $component->assertSet('pending_export_ids', [$export->id]);
+    expect(exportsTray($component))->toContain('Queued');
 
     Storage::disk('exports')->put('ready.pdf', '%PDF');
     $export->markReady('ready.pdf');
 
     $component->call('onExportUpdated', ['id' => $export->id, 'report' => 'customers', 'format' => 'pdf', 'status' => 'ready'])
-        ->assertSee('Your PDF is ready')
-        ->assertSee('Download')
         ->assertSet('pending_export_ids', [])
         ->assertDispatched('i-reports:export-ready', id: $export->id, format: 'pdf');
+
+    expect(exportsTray($component))->toContain('Your PDF is ready')->toContain('Download');
 });
 
 it('ignores socket messages for other reports', function () {

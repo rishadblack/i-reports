@@ -1,6 +1,9 @@
 {{-- Screen-only toolbar for a print split into parts: which rows are shown, Previous / Next, jump to a part, print. Never printed. --}}
 @php
-    $partUrl = fn (int $part): string => request()->fullUrlWithQuery(['part' => $part]);
+    // A token of its own: the page stays open while it prints, longer than the viewer's token lives.
+    $partToken = (new \Rishadblack\IReports\Helpers\RequestHelper(app(\Rishadblack\IReports\Support\ReportContext::class)->getRequestData()))
+        ->generateToken(max(1, (int) config('i-reports.print.link_ttl', 120)));
+    $partUrl = fn (int $part): string => route('i-reports.view', ['token' => $partToken, 'part' => $part]);
     $current = $printPart['part'];
     $parts = $printPart['parts'];
 @endphp

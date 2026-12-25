@@ -3,6 +3,7 @@
 namespace App\Livewire\Reports;
 
 use App\Models\Customer;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Rishadblack\IReports\BaseReportController;
 use Rishadblack\IReports\Views\Column;
@@ -10,8 +11,21 @@ use Rishadblack\IReports\Views\Filter;
 
 class CustomersReport extends BaseReportController
 {
+    public static ?Closure $whileRendering = null;
+
+    public static bool $authorized = true;
+
+    public function authorize(): bool
+    {
+        return self::$authorized;
+    }
+
     public function builder(): Builder
     {
+        if (self::$whileRendering !== null) {
+            (self::$whileRendering)();
+        }
+
         return Customer::query();
     }
 

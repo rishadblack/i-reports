@@ -57,7 +57,7 @@ it('reads streamed rows from the database in chunks', function () {
 
     $this->get(reportUrl(['export' => 'print']))->assertOk()->streamedContent();
 
-    $chunkQueries = collect(DB::getQueryLog())->filter(fn (array $query) => preg_match('/limit 1 offset \d+/i', $query['query']));
+    $chunkQueries = collect(DB::getQueryLog())->filter(fn (array $query) => preg_match('/id[`"] in \(/', $query['query']));
 
     expect($chunkQueries->count())->toBeGreaterThanOrEqual(3);
 });

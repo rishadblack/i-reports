@@ -51,14 +51,21 @@ return [
     |--------------------------------------------------------------------------
     |
     | The viewer markup targets Bootstrap 5.3 (CSS only; the filter dialog uses Alpine).
-    | mode: iframe (report rendered in an iframe) or inline (report table rendered inside
-    | the Livewire component, one request per interaction).
+    | mode: inline (report table rendered inside the Livewire component, one request per
+    | interaction) or iframe (report rendered in an iframe, isolated from the page's CSS).
     |
     */
-    'viewer_mode' => 'iframe',
+    'viewer_mode' => 'inline',
     'default_pagination' => 50,
     'default_pagination_list' => [25, 50, 100, 150, 200, 250, 500],
     'max_per_page' => 1000,
+    // How the viewer counts rows. exact: a COUNT on every click; cached: kept for `ttl` seconds per
+    // query and user (Search, Apply filters and Reset always count again); none: never counts, the
+    // viewer shows Previous / Next without a total. A report can override it with setCountMode().
+    'count' => [
+        'mode' => 'cached',
+        'ttl' => 30,
+    ],
     'show_search' => true,
     'show_reset_button' => true,
     'show_filter_button' => true,
@@ -148,6 +155,7 @@ return [
     'columns_hideable' => true, // users may hide columns in the viewer; per column ->hideable(false|true)
     'excel_mode' => 'query',
     'export_chunk_size' => 1000,
+    'excel_stream_threshold' => 10000, // from this many rows Excel files are written row by row: flat memory, no logo (0 = never)
     'stream_threshold' => 5000,      // above this many rows print and PDF stream in chunks (0 = always)
 
     /*
@@ -157,9 +165,11 @@ return [
     'print' => [
         'split_after' => 500,
         'rows_per_part' => 1000,
+        'link_ttl' => 120, // minutes the Previous / Next links of an open print page keep working
     ],
 
-    'pdf_chunk_size' => 500,         // rows per mPDF WriteHTML call when streaming
+    'pdf_max_rows' => 20000,         // larger reports are refused as PDF and pointed to Excel or CSV (0 = no limit)
+    'pdf_chunk_size' => 250,         // rows per mPDF WriteHTML call when streaming
     'pdf_chunk_page_break' => true,  // start each streamed PDF chunk on a new page (clean headers)
     'pdf_chunk_separator' => '<html-separator/>', // split marker for custom views, see <x-i-reports::chunk />
     'export_memory_limit' => '512M', // raised only when lower; null keeps php.ini
@@ -219,6 +229,10 @@ return [
             'csv' => 200000,
         ],
         'threshold' => 5000, // fallback for formats without a threshold
+        'timeout' => 3600, // seconds an export may run; the queue connection's retry_after must be higher
+        'stale_after' => 900, // seconds without progress after which a running export counts as failed
+        'stale_queued_after' => 86400, // the same for an export no worker has started
+        'max_pending_per_user' => 5, // waiting or running exports per user (0 = no limit)
         'connection' => null,
         'queue' => null,
         'disk' => 'local',

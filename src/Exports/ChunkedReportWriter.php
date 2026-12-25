@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Mpdf\HTMLParserMode;
 use Mpdf\Output\Destination;
 use Rishadblack\IReports\BaseReportController;
+use Rishadblack\IReports\Support\ColumnStyles;
 use Rishadblack\IReports\Support\RowHtml;
 use Rishadblack\IReports\Support\Runtime;
 use Rishadblack\IReports\Views\Column;
@@ -28,7 +29,11 @@ class ChunkedReportWriter
      */
     public function pdf(BaseReportController $report): string
     {
-        Runtime::prepareForExport();
+        return Runtime::during(fn (): string => $this->renderPdf($report));
+    }
+
+    protected function renderPdf(BaseReportController $report): string
+    {
         $report->publishToContext();
 
         $mpdf = $report->makeMpdf();
@@ -176,6 +181,7 @@ class ChunkedReportWriter
             'pdfHeaderView' => $report->getPdfHeaderView(),
             'pdfFooterView' => $report->getPdfFooterView(),
             'branding' => $report->branding($report->total()),
+            'columnCss' => $export === 'print' ? (new ColumnStyles($report->context()->useColumnClasses()))->css() : '',
         ])->render();
     }
 
@@ -186,7 +192,7 @@ class ChunkedReportWriter
 
     protected function pdfChunkSize(): int
     {
-        return max(1, (int) config('i-reports.pdf_chunk_size', 500));
+        return max(1, (int) config('i-reports.pdf_chunk_size', 250));
     }
 
     protected function flush(): void

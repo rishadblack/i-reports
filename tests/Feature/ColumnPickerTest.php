@@ -153,12 +153,12 @@ it('removes hidden columns and their joins from the query', function () {
         ->and($trimmed)->not->toContain('left join "countries"')
         ->and($trimmed)->not->toContain('"customers"."amount"')
         ->and($trimmed)->toContain('"customers"."name"');
-});
+})->group('sqlite');
 
 it('drops columns hidden in this output from the query', function () {
     expect(rowQuerySql(['export' => 'csv']))->not->toContain('"customers"."joined_at"')
         ->and(rowQuerySql(['export' => 'xlsx']))->toContain('"customers"."joined_at"');
-});
+})->group('sqlite');
 
 it('keeps a hidden column in the query while search or sort uses it', function () {
     expect(rowQuerySql(['hidden_columns' => ['country.name'], 'search' => 'ind']))->toContain('left join "countries"')
@@ -169,7 +169,7 @@ it('keeps a hidden column in the query while search or sort uses it', function (
         ->assertSee('Bob')
         ->assertDontSee('Alice')
         ->assertDontSee('India');
-});
+})->group('sqlite');
 
 it('keeps always-selected columns in the query when hidden', function () {
     config()->set('i-reports.reports', ['picker' => AlwaysSelectReport::class]);
@@ -179,7 +179,7 @@ it('keeps always-selected columns in the query when hidden', function () {
     $sql = app(app(ReportResolver::class)->resolve('picker'))->exportBuilder()->toSql();
 
     expect($sql)->toContain('"customers"."city"')->not->toContain('"customers"."amount"');
-});
+})->group('sqlite');
 
 class AlwaysSelectReport extends CustomersReport
 {

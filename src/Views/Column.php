@@ -5,6 +5,7 @@ namespace Rishadblack\IReports\Views;
 use Closure;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -339,6 +340,15 @@ class Column implements Arrayable
     }
 
     /**
+     * Whether a callback of this column receives the row, and so may read its relations.
+     */
+    public function usesRow(): bool
+    {
+        return collect([$this->format, $this->exportFormat, $this->style, ...array_values($this->typeOptions)])
+            ->contains(fn ($option) => $option instanceof Closure);
+    }
+
+    /**
      * Apply the user format callback only (kept for backwards compatibility).
      */
     public function applyFormat(mixed $value, mixed $row, ?Column $column = null): mixed
@@ -570,6 +580,12 @@ class Column implements Arrayable
 
         if (is_array($row)) {
             return $row[$key] ?? null;
+        }
+
+        // "??" makes Eloquent resolve (and cast) the attribute twice. It is only needed when the app
+        // makes models throw on attributes they do not have.
+        if ($row instanceof Model && ! Model::preventsAccessingMissingAttributes()) {
+            return $row->getAttribute($key);
         }
 
         if (is_object($row)) {

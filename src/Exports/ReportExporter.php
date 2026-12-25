@@ -5,14 +5,18 @@ namespace Rishadblack\IReports\Exports;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Maatwebsite\Excel\Excel;
 use Maatwebsite\Excel\Facades\Excel as ExcelFacade;
 use Rishadblack\IReports\BaseReportController;
+use Rishadblack\IReports\Exceptions\ExportTooLarge;
 use Rishadblack\IReports\Support\Runtime;
 use Rishadblack\IReports\Views\Column;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * Produces downloads or stored files for every export format.
@@ -20,6 +24,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ReportExporter
 {
     public const FORMATS = ['csv', 'xlsx', 'pdf'];
+
+    /** Rows of an Excel sheet (1,048,576) less the title block, headings and totals. */
+    public const MAX_EXCEL_ROWS = 1048570;
 
     public function download(BaseReportController $report, string $format): Response|StreamedResponse|BinaryFileResponse
     {
@@ -33,25 +40,121 @@ class ReportExporter
 
     /**
      * Write the export to a disk and return the stored path.
+     *
+     * Every export gets a folder of its own, so two exports in the same second never overwrite
+     * each other. The file is finished locally first: a failed export leaves nothing half-written.
+     *
+     * @throws ExportTooLarge
      */
     public function store(BaseReportController $report, string $format, ?string $disk = null, ?string $directory = null): string
     {
-        Runtime::prepareForExport();
+        if (! in_array($format, self::FORMATS, true)) {
+            throw new InvalidArgumentException("Unsupported export format [{$format}]");
+        }
 
         $disk ??= (string) config('i-reports.queue.disk', 'local');
         $directory = trim($directory ?? (string) config('i-reports.queue.path', 'i-reports/exports'), '/');
-        $path = ($directory === '' ? '' : $directory.'/').$report->getFileName().'.'.$format;
+        $path = ($directory === '' ? '' : $directory.'/').strtolower((string) Str::ulid()).'/'.$report->getFileName().'.'.$format;
 
-        match ($format) {
-            'csv' => $report->usesViewForExports()
-                ? ExcelFacade::store($this->viewExport($report), $path, $disk, Excel::CSV)
-                : Storage::disk($disk)->put($path, $this->csvContent($report)),
-            'xlsx' => $this->storeExcel($report, $disk, $path),
-            'pdf' => Storage::disk($disk)->put($path, $report->pdfContent()),
-            default => throw new InvalidArgumentException("Unsupported export format [{$format}]"),
+        return Runtime::during(function () use ($report, $format, $disk, $path): string {
+            if ($this->usesLaravelExcel($report, $format)) {
+                $stored = $format === 'csv'
+                    ? ExcelFacade::store($this->viewExport($report), $path, $disk, Excel::CSV)
+                    : ExcelFacade::store($this->excelExport($report), $path, $disk, Excel::XLSX);
+            } else {
+                $file = $this->temporaryFile($report, $format);
+
+                try {
+                    $stream = fopen($file, 'r');
+                    $stored = $stream !== false && Storage::disk($disk)->put($path, $stream);
+
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                } finally {
+                    @unlink($file);
+                }
+            }
+
+            if (! $stored) {
+                throw new RuntimeException("The export could not be written to disk [{$disk}].");
+            }
+
+            return $path;
+        });
+    }
+
+    /**
+     * Remove the folder of a stored export once its file is gone. Only folders store() made.
+     */
+    public static function deleteEmptyFolder(string $disk, string $path): void
+    {
+        $folder = dirname($path);
+
+        if (Str::isUlid(basename($folder)) && Storage::disk($disk)->allFiles($folder) === []) {
+            Storage::disk($disk)->deleteDirectory($folder);
+        }
+    }
+
+    /**
+     * Generate the export into a local temporary file and return its path.
+     */
+    protected function temporaryFile(BaseReportController $report, string $format): string
+    {
+        $file = tempnam(sys_get_temp_dir(), 'i-reports-');
+
+        if ($file === false) {
+            throw new RuntimeException('No temporary file could be created for the export.');
+        }
+
+        try {
+            if ($format === 'csv') {
+                $handle = fopen($file, 'w');
+
+                if ($handle === false) {
+                    throw new RuntimeException('The temporary export file could not be opened.');
+                }
+
+                $this->writeCsv($report, $handle);
+                fclose($handle);
+            } elseif ($format === 'xlsx') {
+                (new StreamedExcelWriter)->write($report, $file);
+            } else {
+                file_put_contents($file, $report->pdfContent());
+            }
+        } catch (Throwable $exception) {
+            @unlink($file);
+
+            throw $exception;
+        }
+
+        return $file;
+    }
+
+    /**
+     * Laravel Excel converts report views and writes styled sheets, in memory. CSV and large
+     * Excel files are written row by row instead.
+     */
+    protected function usesLaravelExcel(BaseReportController $report, string $format): bool
+    {
+        return match ($format) {
+            'csv' => $report->usesViewForExports(),
+            'xlsx' => $report->getExcelMode() === 'view' || ! $this->streamsExcel($report),
+            default => false,
         };
+    }
 
-        return $path;
+    protected function streamsExcel(BaseReportController $report): bool
+    {
+        $rows = $report->total();
+
+        if ($rows > self::MAX_EXCEL_ROWS) {
+            throw new ExportTooLarge(__('This report has :rows rows; an Excel sheet holds at most :limit. Export it as CSV instead.', ['rows' => number_format($rows), 'limit' => number_format(self::MAX_EXCEL_ROWS)]));
+        }
+
+        $threshold = (int) config('i-reports.excel_stream_threshold', 10000);
+
+        return $threshold > 0 && $rows >= $threshold;
     }
 
     /*
@@ -95,6 +198,7 @@ class ReportExporter
     {
         $delimiter = (string) config('i-reports.csv.delimiter', ',');
         $columns = $report->getVisibleColumns('csv')->reject(fn (Column $column) => $column->isCustom() && $column->getFormat() === null && $column->getExportFormat() === null)->values();
+        $cells = $columns->all();
         $chunkSize = max(100, (int) config('i-reports.export_chunk_size', 1000));
 
         if (config('i-reports.csv.bom', true)) {
@@ -117,7 +221,7 @@ class ReportExporter
             $rows = $report->map(new Collection($chunk->all()));
 
             foreach ($rows as $row) {
-                fputcsv($handle, $columns->map(fn (Column $column) => $this->csvCell($column->exportValue($row)))->all(), $delimiter);
+                fputcsv($handle, array_map(fn (Column $column) => $this->csvCell($column->exportValue($row)), $cells), $delimiter);
             }
         }
 
@@ -165,12 +269,15 @@ class ReportExporter
 
     public function excelResponse(BaseReportController $report): BinaryFileResponse
     {
-        return ExcelFacade::download($this->excelExport($report), $report->getFileName().'.xlsx', Excel::XLSX);
-    }
+        $fileName = $report->getFileName().'.xlsx';
 
-    protected function storeExcel(BaseReportController $report, string $disk, string $path): void
-    {
-        ExcelFacade::store($this->excelExport($report), $path, $disk, Excel::XLSX);
+        if ($this->usesLaravelExcel($report, 'xlsx')) {
+            return ExcelFacade::download($this->excelExport($report), $fileName, Excel::XLSX);
+        }
+
+        return response()->download($this->temporaryFile($report, 'xlsx'), $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
     }
 
     public function excelExport(BaseReportController $report): object

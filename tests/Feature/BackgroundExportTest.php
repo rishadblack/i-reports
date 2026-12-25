@@ -25,9 +25,10 @@ it('queues large exports per format threshold and tracks them', function () {
         ->assertDispatched('exportEvent')
         ->call('exportAs', 'pdf')
         ->assertDispatched('exportQueued')
-        ->assertSee('being prepared in the background')
-        ->assertSee('Queued')
-        ->assertSeeHtml('wire:poll.3s="refreshExports"');
+        ->tap(fn ($component) => expect(exportsTray($component))
+            ->toContain('being prepared in the background')
+            ->toContain('Queued')
+            ->toContain('wire:poll.3s="refreshExports"'));
 
     $record = QueuedExport::sole();
 

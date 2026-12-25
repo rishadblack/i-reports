@@ -1,6 +1,6 @@
 {{-- Print / PDF page setup dialog (Bootstrap 5.3 modal markup, toggled by Alpine). Choices stay for the rest of the visit. --}}
 @php
-    $setupOptions = $this->pageSetupOptions();
+    $setupOptions = $this->pageSetupOptions;
     $setupDefaults = $setupOptions['defaults'];
 @endphp
 <div x-show="setupOpen" x-cloak class="modal-backdrop fade show"></div>
@@ -10,7 +10,7 @@
             <div class="modal-header">
                 <div>
                     <h5 class="modal-title fw-semibold" id="i-reports-setup-title" x-text="setupFormat === 'print' ? 'Print setup' : 'PDF setup'">Page setup</h5>
-                    <div class="small text-body-secondary">{{ $this->reportTitle() }}</div>
+                    <div class="small text-body-secondary">{{ $this->reportTitle }}</div>
                 </div>
                 <button type="button" class="btn-close" aria-label="Close" x-on:click="setupOpen = false"></button>
             </div>

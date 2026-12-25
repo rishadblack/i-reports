@@ -4,9 +4,11 @@ namespace Rishadblack\IReports\Http\Livewire;
 
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Rishadblack\IReports\BaseReportController;
 use Rishadblack\IReports\Events\ReportExportUpdated;
 use Rishadblack\IReports\Jobs\ExportReportJob;
 use Rishadblack\IReports\Models\QueuedExport;
@@ -16,6 +18,14 @@ use Rishadblack\IReports\Support\ReportContext;
 use Rishadblack\IReports\Traits\HasReportClass;
 use Rishadblack\IReports\Traits\WithReportViewer;
 
+/**
+ * @property-read array<int, array{name: string, title: string}> $hideableColumns
+ * @property-read array<int, array{name: string, title: string}> $sortableColumns
+ * @property-read array<int, array<string, mixed>> $activeFilters
+ * @property-read array<int, array<string, mixed>> $recentExports
+ * @property-read string $reportUrl
+ * @property-read string $reportHtml
+ */
 class ReportViewer extends Component
 {
     use HasReportClass, WithReportViewer;
@@ -31,7 +41,7 @@ class ReportViewer extends Component
     public ?string $filter_extended_view = null;
 
     #[Locked]
-    public string $mode = 'iframe';
+    public string $mode = 'inline';
 
     #[Locked]
     public bool $presets_enabled = false;
@@ -56,7 +66,7 @@ class ReportViewer extends Component
     public function mount(string $report, ?string $mode = null, ?string $filter_extended_view = null): void
     {
         $this->report = $report;
-        $this->mode = in_array($mode, ['iframe', 'inline'], true) ? $mode : (config('i-reports.viewer_mode') === 'inline' ? 'inline' : 'iframe');
+        $this->mode = in_array($mode, ['iframe', 'inline'], true) ? $mode : (config('i-reports.viewer_mode') === 'iframe' ? 'iframe' : 'inline');
         $this->filter_extended_view = $filter_extended_view;
         $this->presets_enabled = (bool) config('i-reports.presets.enabled') && Auth::check();
 
@@ -116,6 +126,39 @@ class ReportViewer extends Component
         }
 
         $this->refreshExports();
+        $this->renderExportsOnly();
+    }
+
+    /**
+     * Render the exports tray and nothing else: no COUNT, no report query, no iframe reload.
+     */
+    protected function renderExportsOnly(): void
+    {
+        // Values typed but not submitted arrive with the action: then the report must follow. A
+        // published view without the island still gets a full render.
+        if ($this->receivedUpdates || ! in_array('exports', array_column($this->getIslands(), 'name'), true)) {
+            return;
+        }
+
+        $this->skipRender();
+        $this->renderIsland('exports');
+    }
+
+    /**
+     * Livewire rebuilds missing island files (after view:clear) from the component's root view;
+     * this island lives in a view the root view includes.
+     */
+    protected function regenerateIslandCacheFiles(): void
+    {
+        $path = view('i-reports::viewer.exports')->getPath();
+        $compiler = app('blade.compiler');
+        $compiled = $compiler->getCompiledPath($path);
+
+        if (file_exists($compiled)) {
+            @unlink($compiled);
+        }
+
+        $compiler->compile($path);
     }
 
     /**
@@ -136,6 +179,7 @@ class ReportViewer extends Component
     public function searchReport(): void
     {
         $this->search = mb_substr(trim($this->search), 0, 255);
+        $this->refreshReport();
         $this->firstPage();
     }
 
@@ -178,7 +222,7 @@ class ReportViewer extends Component
      */
     public function toggleColumn(string $name): void
     {
-        $hideable = array_column($this->hideableColumns(), 'name');
+        $hideable = array_column($this->hideableColumns, 'name');
 
         if (! in_array($name, $hideable, true)) {
             return;
@@ -210,7 +254,7 @@ class ReportViewer extends Component
      */
     public function updatedHiddenColumns(): void
     {
-        $hideable = array_column($this->hideableColumns(), 'name');
+        $hideable = array_column($this->hideableColumns, 'name');
         $this->hidden_columns = array_values(array_intersect(array_unique(array_filter($this->hidden_columns, 'is_string')), $hideable));
         unset($this->hideableColumns);
     }
@@ -268,7 +312,7 @@ class ReportViewer extends Component
     #[Computed]
     public function activeFilterCount(): int
     {
-        return count($this->getReportInstance()->appliedFilters(false));
+        return count(array_filter($this->activeFilters, fn (array $filter) => ! in_array($filter['key'], ['__search', '__sort'], true)));
     }
 
     /**
@@ -312,6 +356,7 @@ class ReportViewer extends Component
     {
         $this->reset(['filters', 'applied_filters']);
         $this->applyFilterDefaults();
+        $this->refreshReport();
         $this->firstPage();
     }
 
@@ -322,6 +367,7 @@ class ReportViewer extends Component
     {
         $this->applied_filters = $this->filters;
         $this->show_filters = false;
+        $this->refreshReport();
         $this->firstPage();
         $this->dispatch('i-reports:filters-applied');
     }
@@ -414,7 +460,7 @@ class ReportViewer extends Component
 
     public function sortBy(string $field): void
     {
-        $allowed = collect($this->sortableColumns())->pluck('name')->all();
+        $allowed = collect($this->sortableColumns)->pluck('name')->all();
 
         if (! in_array($field, $allowed, true)) {
             return;
@@ -444,7 +490,7 @@ class ReportViewer extends Component
 
     public function updatedSortField(): void
     {
-        $allowed = collect($this->sortableColumns())->pluck('name')->all();
+        $allowed = collect($this->sortableColumns)->pluck('name')->all();
 
         if ($this->sort_field !== null && ! in_array($this->sort_field, $allowed, true)) {
             $this->sort_field = null;
@@ -478,11 +524,19 @@ class ReportViewer extends Component
             return;
         }
 
-        $this->syncTotals();
+        $this->export = '';
+        $rows = $this->exportRowCount();
+        $pdfLimit = $this->getReportInstance()->getPdfMaxRows();
 
-        if ($this->shouldQueue($format)) {
+        if ($format === 'pdf' && $pdfLimit > 0 && $rows > $pdfLimit) {
+            $this->export_message = BaseReportController::pdfTooLargeMessage($rows, $pdfLimit);
+            $this->renderExportsOnly();
+
+            return;
+        }
+
+        if ($this->shouldQueue($format, $rows)) {
             $this->queueExport($format, $pageSetup);
-            $this->export = '';
 
             return;
         }
@@ -491,16 +545,34 @@ class ReportViewer extends Component
         $url = route('i-reports.view', ['token' => $token]);
 
         $this->js('window.open('.json_encode($url).', "_blank")');
-        // Both payload shapes: event.url (1.x) and event[0].url (0.1.x listeners).
-        $this->dispatch('exportEvent', ['url' => $url], url: $url);
-        $this->export = '';
+        $this->dispatch('exportEvent', url: $url);
+
+        if (! $this->receivedUpdates) {
+            $this->skipRender();
+        }
+    }
+
+    /**
+     * Rows an export will hold. A report that never counts for the viewer is counted here only
+     * when the number decides something.
+     */
+    protected function exportRowCount(): int
+    {
+        $report = $this->getReportInstance();
+
+        if ($report->getCountMode() === 'none') {
+            return config('i-reports.queue.enabled') || $report->getPdfMaxRows() > 0 ? $report->total() : 0;
+        }
+
+        $this->syncTotals();
+
+        return $this->total;
     }
 
     /**
      * Generate the export in the background. With the exports table enabled, a tracking record
      * lets the viewer show its progress and a download button when it is ready.
-     */
-    /**
+     *
      * @param  array<string, mixed>  $pageSetup
      */
     public function queueExport(string $format, array $pageSetup = []): void
@@ -511,29 +583,100 @@ class ReportViewer extends Component
             return;
         }
 
-        $request = $this->requestHelper()->setExport($format)->setTotal(null)->setPageSetup($this->resolvePageSetup($format, $pageSetup))->toArray();
-        $record = null;
+        $this->startExport($format, $this->requestHelper()->setPage(1)->setExport($format)->setTotal(null)->setPageSetup($this->resolvePageSetup($format, $pageSetup))->toArray());
+    }
 
-        if ($this->exports_enabled) {
-            $record = QueuedExport::query()->create([
-                'owner' => QueuedExport::currentOwner(),
+    /**
+     * Try a failed export again, with the filters it was asked for.
+     */
+    public function retryExport(int $id): void
+    {
+        $failed = ! $this->exports_enabled ? null : QueuedExport::query()
+            ->ownedBy(QueuedExport::currentOwner())
+            ->where('report', $this->report)
+            ->where('status', QueuedExport::FAILED)
+            ->find($id);
+
+        if ($failed === null) {
+            return;
+        }
+
+        if ($this->startExport($failed->format, $failed->request)) {
+            $failed->deleteWithFile();
+            $this->forgetExports();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $request
+     */
+    protected function startExport(string $format, array $request): bool
+    {
+        $record = $this->exports_enabled ? $this->recordExport($format, $request) : null;
+
+        if ($this->exports_enabled && $record === null) {
+            $this->renderExportsOnly();
+
+            return false;
+        }
+
+        ExportReportJob::dispatch($request, $format, Auth::id(), null, null, $record?->id);
+
+        $this->export_message = __('Your :format is being prepared in the background. It will appear below when it is ready.', ['format' => strtoupper($format)]);
+        $this->forgetExports();
+        $this->dispatch('exportQueued', format: $format);
+
+        // With a sync queue the job has already finished; report the outcome straight away.
+        $this->announceFinishedExports($record ? [$record->id] : []);
+        $this->pending_export_ids = $this->pendingExportIds();
+        $this->renderExportsOnly();
+
+        return true;
+    }
+
+    /**
+     * The tracking record of a new export, or null (with a message) when the same export is already
+     * on its way or the user has too many waiting. Locked per user, so a double click counts once.
+     *
+     * @param  array<string, mixed>  $request
+     */
+    protected function recordExport(string $format, array $request): ?QueuedExport
+    {
+        $owner = QueuedExport::currentOwner();
+
+        return Cache::lock('i-reports:queue-export:'.sha1($owner), 10)->block(5, function () use ($owner, $format, $request): ?QueuedExport {
+            QueuedExport::failStale($owner);
+
+            $pending = QueuedExport::query()->ownedBy($owner)->whereIn('status', [QueuedExport::QUEUED, QueuedExport::PROCESSING])->get();
+            $limit = (int) config('i-reports.queue.max_pending_per_user', 5);
+
+            // Loose comparison: some databases return JSON keys in another order.
+            if ($pending->contains(fn (QueuedExport $export) => $export->report === $this->report && $export->format === $format && $export->request == $request)) {
+                $this->export_message = __('This :format is already being prepared.', ['format' => strtoupper($format)]);
+
+                return null;
+            }
+
+            if ($limit > 0 && $pending->count() >= $limit) {
+                $this->export_message = __('You already have :count exports waiting. Try again when one is ready.', ['count' => $pending->count()]);
+
+                return null;
+            }
+
+            return QueuedExport::query()->create([
+                'owner' => $owner,
                 'report' => $this->report,
                 'format' => $format,
                 'status' => QueuedExport::QUEUED,
                 'disk' => (string) config('i-reports.queue.disk', 'local'),
                 'request' => $request,
             ]);
-        }
+        });
+    }
 
-        ExportReportJob::dispatch($request, $format, Auth::id(), null, null, $record?->id);
-
-        $this->export_message = __('Your :format is being prepared in the background. It will appear below when it is ready.', ['format' => strtoupper($format)]);
+    protected function forgetExports(): void
+    {
         unset($this->recentExports, $this->hasPendingExports);
-        $this->dispatch('exportQueued', format: $format);
-
-        // With a sync queue the job has already finished; report the outcome straight away.
-        $this->announceFinishedExports($record ? [$record->id] : []);
-        $this->pending_export_ids = $this->pendingExportIds();
     }
 
     /**
@@ -548,12 +691,20 @@ class ReportViewer extends Component
             return [];
         }
 
-        return QueuedExport::query()
+        $latest = fn () => QueuedExport::query()
             ->ownedBy(QueuedExport::currentOwner())
             ->where('report', $this->report)
             ->latest('id')
             ->limit(5)
-            ->get()
+            ->get();
+        $exports = $latest();
+
+        // A worker that crashed never reports back; the user would wait for ever.
+        if ($exports->contains(fn (QueuedExport $export) => $export->isStale()) && QueuedExport::failStale(QueuedExport::currentOwner()) > 0) {
+            $exports = $latest();
+        }
+
+        return $exports
             ->map(fn (QueuedExport $export) => [
                 'id' => $export->id,
                 'format' => $export->format,
@@ -569,7 +720,7 @@ class ReportViewer extends Component
     #[Computed]
     public function hasPendingExports(): bool
     {
-        return collect($this->recentExports())->contains(fn (array $export) => in_array($export['status'], [QueuedExport::QUEUED, QueuedExport::PROCESSING], true));
+        return collect($this->recentExports)->contains(fn (array $export) => in_array($export['status'], [QueuedExport::QUEUED, QueuedExport::PROCESSING], true));
     }
 
     /**
@@ -577,7 +728,7 @@ class ReportViewer extends Component
      */
     public function refreshExports(): void
     {
-        unset($this->recentExports, $this->hasPendingExports);
+        $this->forgetExports();
 
         $this->announceFinishedExports($this->pending_export_ids);
         $this->pending_export_ids = $this->pendingExportIds();
@@ -591,7 +742,7 @@ class ReportViewer extends Component
      */
     protected function announceFinishedExports(array $previouslyPending): void
     {
-        foreach ($this->recentExports() as $export) {
+        foreach ($this->recentExports as $export) {
             if (! in_array($export['id'], $previouslyPending, true)) {
                 continue;
             }
@@ -611,7 +762,7 @@ class ReportViewer extends Component
      */
     protected function pendingExportIds(): array
     {
-        return collect($this->recentExports())
+        return collect($this->recentExports)
             ->filter(fn (array $export) => in_array($export['status'], [QueuedExport::QUEUED, QueuedExport::PROCESSING], true))
             ->pluck('id')
             ->values()
@@ -628,13 +779,14 @@ class ReportViewer extends Component
         }
 
         QueuedExport::query()->ownedBy(QueuedExport::currentOwner())->whereKey($id)->first()?->deleteWithFile();
-        unset($this->recentExports, $this->hasPendingExports);
+        $this->forgetExports();
+        $this->pending_export_ids = $this->pendingExportIds();
     }
 
     /**
      * Whether a format should run in the background for the current row count.
      */
-    protected function shouldQueue(string $format): bool
+    protected function shouldQueue(string $format, int $rows): bool
     {
         if (! config('i-reports.queue.enabled') || $format === 'print') {
             return false;
@@ -643,7 +795,7 @@ class ReportViewer extends Component
         $thresholds = (array) config('i-reports.queue.thresholds', []);
         $threshold = (int) ($thresholds[$format] ?? config('i-reports.queue.threshold', 0));
 
-        return $threshold > 0 && $this->total >= $threshold;
+        return $threshold > 0 && $rows >= $threshold;
     }
 
     /*
@@ -838,8 +990,8 @@ class ReportViewer extends Component
         $this->syncTotals();
 
         return view('i-reports::livewire.report-viewer', [
-            'reportUrl' => $this->mode === 'iframe' ? $this->reportUrl() : null,
-            'reportHtml' => $this->mode === 'inline' ? $this->reportHtml() : null,
+            'reportUrl' => $this->mode === 'iframe' ? $this->reportUrl : null,
+            'reportHtml' => $this->mode === 'inline' ? $this->reportHtml : null,
             'exportOptions' => (array) config('i-reports.export_options', []),
         ]);
     }

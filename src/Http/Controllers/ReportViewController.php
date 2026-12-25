@@ -3,6 +3,7 @@
 namespace Rishadblack\IReports\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Rishadblack\IReports\Exceptions\ExportTooLarge;
 use Rishadblack\IReports\Helpers\RequestHelper;
 use Rishadblack\IReports\Services\ReportResolver;
 use Rishadblack\IReports\Services\ReportTokenManager;
@@ -52,6 +53,10 @@ class ReportViewController
             Runtime::prepareForExport();
         }
 
-        return $report->view();
+        try {
+            return $report->view();
+        } catch (ExportTooLarge $exception) {
+            abort(422, $exception->getMessage());
+        }
     }
 }

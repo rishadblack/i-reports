@@ -61,6 +61,8 @@ trait Helpers
 
     protected ?string $excel_mode = null;
 
+    protected ?string $count_mode = null;
+
     protected ?string $group_by = null;
 
     /** @var Collection<int, Column>|null */
@@ -345,6 +347,24 @@ trait Helpers
     }
 
     /**
+     * How the viewer counts rows: "exact" (every time), "cached" (kept for i-reports.count.ttl
+     * seconds) or "none" (never; the viewer shows Previous and Next without a total).
+     */
+    public function setCountMode(string $mode): static
+    {
+        $this->count_mode = $mode;
+
+        return $this;
+    }
+
+    public function getCountMode(): string
+    {
+        $mode = $this->count_mode ?? config('i-reports.count.mode', 'cached');
+
+        return in_array($mode, ['exact', 'cached', 'none'], true) ? $mode : 'cached';
+    }
+
+    /**
      * Group rows by a column name; the grouped-tbody component renders headers and subtotals.
      */
     public function setGroupBy(string $columnName): static
@@ -403,9 +423,10 @@ trait Helpers
         $export = $this->context()->getExport();
 
         return $this->getColumns()
-            ->reject(fn (Column $column) => $column->isHidden())
             ->reject(fn (Column $column) => $column->isCustom())
+            ->reject(fn (Column $column) => $column->isHidden() && ! ($this->aggregating && $column->hasAggregate()))
             ->filter(fn (Column $column) => $column->isAlwaysSelected()
+                || ($this->aggregating && $column->hasAggregate())
                 || $this->context()->isColumnVisible($column, $export)
                 || $this->isColumnNeededByQuery($column));
     }
@@ -618,12 +639,13 @@ trait Helpers
     public function viewData(bool $allRows = false): array
     {
         $export = $this->context()->getExport();
-        $builder = $this->exportBuilder();
+        $usesDefaultView = $this->getViewName() === 'i-reports::default-report';
+        $builder = $usesDefaultView ? $this->forColumnsOnly(fn () => $this->exportBuilder()) : $this->exportBuilder();
 
         $printPart = $allRows ? null : $this->printPart();
 
         if ($printPart !== null) {
-            $datas = $this->map($this->withStableOrder($builder)->forPage($printPart['part'], $printPart['size'])->get());
+            $datas = $this->map($builder->forPage($printPart['part'], $printPart['size'])->get());
         } elseif ($allRows || $this->context()->isFullExport()) {
             $datas = $this->map($builder->get());
         } else {
@@ -644,7 +666,7 @@ trait Helpers
             'columns' => $this->getVisibleColumns($export)->all(),
             'all_columns' => $this->getColumns()->all(),
             'additional_datas' => $this->additionalData(),
-            'summaries' => $this->summaries($this->baseBuilder()),
+            'summaries' => $this->summaries($this->baseBuilder()->reorder()),
             'aggregates' => $aggregates,
             'group_by' => $this->getGroupBy(),
             'export' => $export,
@@ -679,9 +701,6 @@ trait Helpers
         return $this->renderReport($this->getViewName(), $this->viewData());
     }
 
-    /**
-     * Rows per part when a large print is split into parts (0 = never split).
-     */
     /**
      * Split prints above this many rows into parts (0 = never split).
      */

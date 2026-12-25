@@ -11,7 +11,7 @@ metadata:
 `rishadblack/i-reports` turns an Eloquent query into a report. You write **one class** (query, columns, filters) — a Blade view is optional and only needed for custom markup. The package provides everything else:
 
 - a Bootstrap 5.3 Livewire viewer: search, filter dialog with chips, sorting, pagination, a column picker, saved views, an export menu and a background exports panel;
-- a token-protected route that renders the report in an iframe (or inline);
+- a token-protected route that renders the report inline (or in an iframe);
 - print, PDF (mPDF), Excel and CSV exports with a branded header and footer, streamed from the query;
 - a page setup dialog for print and PDF (paper, orientation, font size, scale);
 - large prints split into parts of 1,000 rows, so the browser never hangs;
@@ -152,6 +152,7 @@ class UsersReport extends BaseReportController
 | `setExcelMode('query'\|'view')` | `excel_mode` | Stream the query (fast, typed, real dates) or convert the Blade table (custom layout). |
 | `setPrintSplitAfter(int)` | `print.split_after` (0 for view-based reports) | Rows above which print opens in parts (0 means never). |
 | `setGroupBy(string $columnName)` | none | Group rows with headers and subtotals. |
+| `setCountMode('cached'\|'exact'\|'none')` | `count.mode` (`cached`) | How the viewer counts rows. `none` never counts: Previous / Next without a total, for very large tables. |
 | `setStreamThreshold(int)` | `stream_threshold` | Rows above which print/PDF stream in chunks (0 means always). |
 | `setHeaderView()` / `setPdfHeaderView()` / `setPdfFooterView()` | config | Replace the built-in branded header, or the PDF page header and footer. |
 
@@ -373,12 +374,12 @@ Set `presets.enabled = true` and run `php artisan migrate`. Signed-in users can 
 |---|---|
 | Resolution | `report_namespace`, `report_suffix`, `reports` |
 | Route and security | `route_prefix` (`ireport`), `route_middleware` (`['web']`), `route_throttle` (off by default; e.g. `'60,1'`), `token_ttl`, `token_bind_user`, `use_cache_token` |
-| Viewer | `filter_update` (`defer` default/`live`/`change`/`blur`), `filter_debounce` (500), `viewer_mode` (`iframe`/`inline`), `default_pagination`, `default_pagination_list`, `max_per_page`, `show_search`, `show_reset_button`, `show_filter_button`, `show_export_button`, `show_pagination`, `export_options` |
+| Viewer | `filter_update` (`defer` default/`live`/`change`/`blur`), `filter_debounce` (500), `viewer_mode` (`inline` default/`iframe`), `count.mode` (`cached` default/`exact`/`none`), `count.ttl`, `default_pagination`, `default_pagination_list`, `max_per_page`, `show_search`, `show_reset_button`, `show_filter_button`, `show_export_button`, `show_pagination`, `export_options` |
 | Look | `branding.*`, `default_style.th\|td\|tr\|zebra\|group\|aggregate`, `header_view` |
-| Exports | `excel_mode`, `export_chunk_size`, `export_memory_limit`, `export_time_limit`, `csv.delimiter\|bom\|title_rows` |
+| Exports | `excel_mode`, `excel_stream_threshold`, `export_chunk_size`, `export_memory_limit`, `export_time_limit`, `csv.delimiter\|bom\|title_rows` |
 | Export source | `export_source` (`columns`/`view`), `columns_hideable`, `eager_load_relations` (default true: relation columns also eager load their relation, so views can use `$row->relation`) |
-| Print and PDF | `stream_threshold`, `print.split_after`, `print.rows_per_part`, `pdf_paper_size`, `pdf_orientation`, `page_setup.enabled\|font_size\|scale\|papers\|font_sizes\|scales`, `pdf_chunk_size`, `pdf_chunk_page_break`, `pdf_chunk_separator`, `pdf_header_view`, `pdf_footer_view`, `mpdf` (margins and other mPDF options) |
-| Queue | `queue.enabled\|thresholds\|threshold\|connection\|queue\|disk\|path\|table\|keep_days\|poll_seconds\|realtime\|broadcast_channel\|fallback_poll_seconds` |
+| Print and PDF | `stream_threshold`, `print.split_after`, `print.rows_per_part`, `print.link_ttl`, `pdf_max_rows`, `pdf_paper_size`, `pdf_orientation`, `page_setup.enabled\|font_size\|scale\|papers\|font_sizes\|scales`, `pdf_chunk_size`, `pdf_chunk_page_break`, `pdf_chunk_separator`, `pdf_header_view`, `pdf_footer_view`, `mpdf` (margins and other mPDF options) |
+| Queue | `queue.enabled\|timeout\|stale_after\|stale_queued_after\|max_pending_per_user\|thresholds\|threshold\|connection\|queue\|disk\|path\|table\|keep_days\|poll_seconds\|realtime\|broadcast_channel\|fallback_poll_seconds` |
 | Presets | `presets.enabled\|table` |
 
 Publish tags: `i-reports.config`, `i-reports.views`, `i-reports.migrations`. The package loads its migrations only for enabled features.
@@ -459,7 +460,7 @@ it('exports a landscape pdf', function () {
 | Excel/CSV of a ledger misses Debit/Credit/Balance or shows 0 | The view computes them. Use `setExportSource('view')`. |
 | Running balance restarts partway through a print | The print was split into parts. Use `setExportSource('view')` or `setPrintSplitAfter(0)`. |
 | MySQL error 1055 on a grouped report export | Upgrade the package: chunked exports now order grouped queries by their group columns. |
-| Huge PDF times out | Enable `queue.enabled`; PDFs over 1,000 rows then run in the background (mPDF takes about 3 s per 1,000 rows). |
+| Huge PDF times out | Enable `queue.enabled`; PDFs over 1,000 rows then run in the background (mPDF takes several seconds per 1,000 rows). Above `pdf_max_rows` a PDF is refused. |
 | Background export stays "queued" | No queue worker is running, or `php artisan migrate` was not run after enabling the queue. |
 | Live status never arrives | Echo is not on the page or broadcasting is not installed. The viewer still falls back to polling. |
 | Private data reachable | `route_middleware` lacks `auth`, `authorize()` returns `true`, or `builder()` is not scoped. |

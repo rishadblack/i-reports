@@ -3,11 +3,13 @@
 namespace Rishadblack\IReports\Console;
 
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Auth;
+use Rishadblack\IReports\Exceptions\ExportTooLarge;
+use Rishadblack\IReports\Exceptions\ExportUserMissing;
 use Rishadblack\IReports\Exports\ReportExporter;
 use Rishadblack\IReports\Helpers\RequestHelper;
 use Rishadblack\IReports\Jobs\ExportReportJob;
 use Rishadblack\IReports\Services\ReportResolver;
+use Rishadblack\IReports\Support\ActingUser;
 use Rishadblack\IReports\Support\ReportContext;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -70,10 +72,20 @@ class ExportReportCommand extends Command
             return self::SUCCESS;
         }
 
-        if ($userId !== null) {
-            Auth::onceUsingId($userId);
-        }
+        try {
+            return ActingUser::run($userId, fn (): int => $this->export($resolver, $exporter, $context, $request, $format));
+        } catch (ExportUserMissing|ExportTooLarge $exception) {
+            $this->error($exception->getMessage());
 
+            return self::FAILURE;
+        }
+    }
+
+    /**
+     * @throws ExportTooLarge
+     */
+    protected function export(ReportResolver $resolver, ReportExporter $exporter, ReportContext $context, RequestHelper $request, string $format): int
+    {
         $context->reset();
         $request->storeGlobally();
 

@@ -3,13 +3,13 @@
 namespace Rishadblack\IReports\Views;
 
 use Closure;
-use Composer\InstalledVersions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use ReflectionFunction;
 use ReflectionNamedType;
 use ReflectionUnionType;
+use Rishadblack\IReports\Support\Like;
 use Throwable;
 
 /**
@@ -284,34 +284,19 @@ class Filter
     }
 
     /**
-     * The wire:model directive for this filter's mode, for the installed Livewire version:
-     * Livewire 4 needs .live with .change/.blur to send the value; Livewire 3 uses .lazy/.blur.
+     * The wire:model directive for this filter's mode. Livewire needs .live next to .change and
+     * .blur to send the value; without it they only delay the update in the browser.
      */
     public function wireModel(): string
     {
         $debounce = max(0, (int) $this->getResponseTime());
-        $livewire4 = self::livewireMajor() >= 4;
 
         return match ($this->getUpdateMode()) {
             'live' => 'wire:model.live'.($debounce > 0 ? ".debounce.{$debounce}ms" : ''),
-            'change' => $livewire4 ? 'wire:model.live.change' : 'wire:model.lazy',
-            'blur' => $livewire4 ? 'wire:model.live.blur' : 'wire:model.blur',
+            'change' => 'wire:model.live.change',
+            'blur' => 'wire:model.live.blur',
             default => 'wire:model',
         };
-    }
-
-    protected static function livewireMajor(): int
-    {
-        static $major = null;
-
-        if ($major === null) {
-            $version = class_exists(InstalledVersions::class) && InstalledVersions::isInstalled('livewire/livewire')
-                ? (string) InstalledVersions::getVersion('livewire/livewire')
-                : '4.0.0';
-            $major = (int) $version;
-        }
-
-        return $major;
     }
 
     public function getResponseTime(): string
@@ -481,6 +466,15 @@ class Filter
         $this->applyDefault($query, $value);
     }
 
+    /**
+     * Dates are matched as a range of the plain column (from midnight, before the next midnight),
+     * which can use an index; DATE(column) cannot. Works for date and datetime columns alike.
+     */
+    protected function dayAfter(string $date): string
+    {
+        return Carbon::parse($date)->addDay()->format('Y-m-d');
+    }
+
     protected function applyDefault(Builder $query, mixed $value): void
     {
         $column = $this->column;
@@ -490,11 +484,11 @@ class Filter
                 if (is_array($value)) {
                     $query->where(function (Builder $any) use ($column, $value) {
                         foreach ($value as $term) {
-                            $any->orWhere($column, 'like', '%'.$term.'%');
+                            Like::contains($any, $column, (string) $term, 'or');
                         }
                     });
                 } else {
-                    $query->where($column, 'like', '%'.$value.'%');
+                    Like::contains($query, $column, (string) $value);
                 }
                 break;
 
@@ -504,10 +498,10 @@ class Filter
 
             case 'date_range':
                 if (isset($value['from'])) {
-                    $query->whereDate($column, '>=', $value['from']);
+                    $query->where($column, '>=', $value['from']);
                 }
                 if (isset($value['to'])) {
-                    $query->whereDate($column, '<=', $value['to']);
+                    $query->where($column, '<', $this->dayAfter($value['to']));
                 }
                 break;
 
@@ -521,7 +515,7 @@ class Filter
                 break;
 
             case 'date':
-                $query->whereDate($column, $value);
+                $query->where($column, '>=', $value)->where($column, '<', $this->dayAfter($value));
                 break;
 
             default:

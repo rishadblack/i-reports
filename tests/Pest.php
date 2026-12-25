@@ -1,9 +1,15 @@
 <?php
 
+use App\Livewire\Reports\AdHocReport;
 use App\Models\Country;
 use App\Models\Customer;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Livewire\Features\SupportTesting\Testable;
+use Rishadblack\IReports\BaseReportController;
 use Rishadblack\IReports\Helpers\RequestHelper;
+use Rishadblack\IReports\Services\ReportResolver;
+use Rishadblack\IReports\Support\ReportContext;
 use Rishadblack\IReports\Tests\TestCase;
 
 pest()->extend(TestCase::class)->in('Feature', 'Unit');
@@ -40,4 +46,37 @@ function seedCustomers(): array
 function makeUser(string $name = 'Tester'): User
 {
     return User::create(['name' => $name]);
+}
+
+/**
+ * The exports tray as sent by an action that refreshes only that island.
+ */
+function exportsTray(Testable $component): string
+{
+    return implode('', $component->effects['islandFragments'] ?? []);
+}
+
+/**
+ * Define the "ad-hoc" report for this test.
+ *
+ * @param  Closure(): Builder  $builder
+ * @param  array<int, mixed>  $columns
+ * @param  (Closure(BaseReportController): mixed)|null  $configure
+ */
+function adHoc(Closure $builder, array $columns, ?Closure $configure = null, ?Closure $additional = null): void
+{
+    AdHocReport::$define = compact('builder', 'columns', 'configure', 'additional');
+}
+
+/**
+ * A fresh report instance for one request.
+ *
+ * @param  array<string, mixed>  $params
+ */
+function openReport(string $report = 'ad-hoc', array $params = []): BaseReportController
+{
+    app(ReportContext::class)->reset();
+    (new RequestHelper($params + ['report' => $report, 'per_page' => 50]))->storeGlobally();
+
+    return app(app(ReportResolver::class)->resolve($report));
 }
