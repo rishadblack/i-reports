@@ -134,16 +134,15 @@ class RowHtml
     public function aggregateRow(array $values, string $label, string $style): string
     {
         $html = '<tr>';
-        $labelPlaced = false;
+        $labelIndex = Column::totalLabelIndex($this->columns, $values);
 
-        foreach ($this->columns as $column) {
+        foreach ($this->columns as $index => $column) {
             $align = $column->getAlign() ? ' text-align: '.$column->getAlign().';' : '';
 
             if (array_key_exists($column->getName(), $values)) {
                 $text = e($column->formatAggregate($values[$column->getName()]));
-            } elseif (! $labelPlaced) {
+            } elseif ($index === $labelIndex) {
                 $text = e($label);
-                $labelPlaced = true;
             } else {
                 $text = '';
             }

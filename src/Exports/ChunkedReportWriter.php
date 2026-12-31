@@ -106,6 +106,7 @@ class ChunkedReportWriter
         $groupTotals = $this->emptyTotals($aggregateColumns);
         $pending = null;
         $started = false;
+        $rowNumber = 1;
 
         $closeGroup = function () use (&$groupTotals, $aggregateColumns, $html, $aggregateStyle, $groupColumn): string {
             if ($groupColumn === null || count($aggregateColumns) === 0) {
@@ -121,7 +122,7 @@ class ChunkedReportWriter
         foreach ($report->exportRows($chunkSize)->chunk($chunkSize) as $chunk) {
             $body = '';
 
-            foreach ($report->map(new Collection($chunk->all())) as $row) {
+            foreach ($report->mapRows(new Collection($chunk->all()), $rowNumber) as $row) {
                 if ($groupColumn !== null) {
                     $key = (string) $groupColumn->getValue($row);
 
@@ -139,6 +140,8 @@ class ChunkedReportWriter
 
                 $body .= $html->row($row);
             }
+
+            $rowNumber += count($chunk);
 
             if ($pending !== null) {
                 $emit($continuous ? $pending : $open.$pending.'</tbody></table>');
