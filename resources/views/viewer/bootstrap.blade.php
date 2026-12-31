@@ -19,13 +19,13 @@
     $pageSetupDefaults = $pageSetupEnabled ? $this->pageSetupOptions['defaults'] : [];
 @endphp
 
-<div class="i-reports-viewer card border-0 shadow-sm overflow-hidden"
+<div class="i-reports-viewer card border-0 shadow-sm"
     x-data="{ filtersOpen: false, exportOpen: false, presetsOpen: false, columnsOpen: false, setupOpen: false, setupFormat: 'pdf', setupDefaults: @js($pageSetupDefaults), setup: @js($pageSetupDefaults) }"
     x-on:i-reports:filters-applied.window="filtersOpen = false"
     x-on:keydown.escape.window="filtersOpen = false; exportOpen = false; presetsOpen = false; columnsOpen = false; setupOpen = false">
 
     {{-- Header: title, record count, export menu --}}
-    <div class="card-header bg-body border-bottom px-3 py-3">
+    <div class="card-header bg-body border-bottom rounded-top px-3 py-3">
         <div class="d-flex flex-wrap align-items-center gap-3">
             <div class="me-auto">
                 <h2 class="h5 fw-semibold mb-0">{{ $this->reportTitle }}</h2>
@@ -254,7 +254,7 @@
 
     {{-- Footer: summary and pagination --}}
     @if (config('i-reports.show_pagination'))
-        <div class="card-footer bg-body px-3 py-2">
+        <div class="card-footer bg-body rounded-bottom px-3 py-2">
             <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
                 <div class="small text-body-secondary text-nowrap">
                     @if ($total_known)

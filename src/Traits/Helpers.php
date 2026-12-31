@@ -65,6 +65,8 @@ trait Helpers
 
     protected ?string $group_by = null;
 
+    protected ?bool $serial_column = null;
+
     /** @var Collection<int, Column>|null */
     protected ?Collection $columnCache = null;
 
@@ -379,6 +381,21 @@ trait Helpers
         return $this->group_by;
     }
 
+    /**
+     * Show a row number column (1, 2, 3 ...) as the first column. Default: config('i-reports.serial_column.enabled').
+     */
+    public function setSerialColumn(bool $enabled = true): static
+    {
+        $this->serial_column = $enabled;
+
+        return $this;
+    }
+
+    public function hasSerialColumn(): bool
+    {
+        return $this->serial_column ?? (bool) config('i-reports.serial_column.enabled', false);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Columns and filters
@@ -390,8 +407,13 @@ trait Helpers
      */
     protected function setupColumns(): Collection
     {
-        return collect($this->columns())
-            ->filter(fn ($column) => $column instanceof Column)
+        $columns = collect($this->columns())->filter(fn ($column) => $column instanceof Column);
+
+        if ($this->hasSerialColumn() && ! $columns->contains(fn (Column $column) => $column->isSerial())) {
+            $columns->prepend(Column::serial((string) __((string) config('i-reports.serial_column.title', '#'))));
+        }
+
+        return $columns
             ->values()
             ->each(function (Column $column) {
                 $column->setTable($column->isBaseColumn()
@@ -645,12 +667,12 @@ trait Helpers
         $printPart = $allRows ? null : $this->printPart();
 
         if ($printPart !== null) {
-            $datas = $this->map($this->sliceRows($builder, $printPart['from'] - 1, $printPart['size'])->get());
+            $datas = $this->mapRows($this->sliceRows($builder, $printPart['from'] - 1, $printPart['size'])->get(), $printPart['from']);
         } elseif ($allRows || $this->context()->isFullExport()) {
-            $datas = $this->map($builder->get());
+            $datas = $this->mapRows($builder->get());
         } else {
             $datas = $this->paginate($builder);
-            $datas->setCollection($this->map($datas->getCollection()));
+            $datas->setCollection($this->mapRows($datas->getCollection(), ($datas->currentPage() - 1) * $datas->perPage() + 1));
         }
 
         // A split print shows the grand totals once, under the last part.
@@ -861,6 +883,25 @@ trait Helpers
      */
     public function rows(): EloquentCollection
     {
-        return $this->map($this->exportBuilder()->get());
+        return $this->mapRows($this->exportBuilder()->get());
+    }
+
+    /**
+     * map(), then the row numbers: the first row given is number $from.
+     *
+     * @param  EloquentCollection<int, Model>  $rows
+     * @return EloquentCollection<int, Model>
+     */
+    public function mapRows(EloquentCollection $rows, int $from = 1): EloquentCollection
+    {
+        $rows = $this->map($rows);
+
+        if ($this->getColumns()->contains(fn (Column $column) => $column->isSerial())) {
+            foreach ($rows as $row) {
+                $row->setAttribute(Column::SERIAL, $from++);
+            }
+        }
+
+        return $rows;
     }
 }

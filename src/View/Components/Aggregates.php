@@ -48,14 +48,13 @@ class Aggregates extends BaseComponent
             ->filter(fn (Column $column) => $this->context()->isColumnVisible($column, $export))
             ->values();
 
-        $labelPlaced = false;
+        $labelIndex = Column::totalLabelIndex($columns->all(), $aggregates);
 
-        $this->cells = $columns->map(function (Column $column) use ($aggregates, &$labelPlaced) {
+        $this->cells = $columns->map(function (Column $column, int $index) use ($aggregates, $labelIndex) {
             if (array_key_exists($column->getName(), $aggregates)) {
                 $value = $column->formatAggregate($aggregates[$column->getName()]);
-            } elseif (! $labelPlaced) {
+            } elseif ($index === $labelIndex) {
                 $value = $this->label;
-                $labelPlaced = true;
             } else {
                 $value = '';
             }

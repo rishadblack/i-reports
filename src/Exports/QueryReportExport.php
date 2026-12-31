@@ -54,30 +54,28 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
 
         yield $this->counted($columns->map(fn (Column $column) => $column->getTitle())->all());
 
+        $rowNumber = 1;
+
         foreach ($this->report->exportRows($chunkSize)->chunk($chunkSize) as $chunk) {
-            foreach ($this->report->map(new Collection($chunk->all())) as $row) {
+            foreach ($this->report->mapRows(new Collection($chunk->all()), $rowNumber) as $row) {
                 yield $this->counted(array_map(fn (Column $column) => $this->cellValue($column, $row), $columns->all()));
             }
+
+            $rowNumber += count($chunk);
         }
 
         $aggregates = $this->report->aggregates();
 
         if (count($aggregates) > 0) {
             $this->hasTotalRow = true;
-            $labelPlaced = false;
+            $labelIndex = Column::totalLabelIndex($columns->all(), $aggregates);
 
-            yield $this->counted($columns->map(function (Column $column) use ($aggregates, &$labelPlaced) {
+            yield $this->counted($columns->map(function (Column $column, int $index) use ($aggregates, $labelIndex) {
                 if (array_key_exists($column->getName(), $aggregates)) {
-                    return $column->exportValue([$column->getColumnSelectName() => $aggregates[$column->getName()]]);
+                    return $column->exportAggregate($aggregates[$column->getName()]);
                 }
 
-                if (! $labelPlaced) {
-                    $labelPlaced = true;
-
-                    return 'Total';
-                }
-
-                return null;
+                return $index === $labelIndex ? 'Total' : null;
             })->all());
         }
     }
@@ -277,6 +275,6 @@ class QueryReportExport implements FromGenerator, WithCustomValueBinder, WithEve
      */
     public function columns(): SupportCollection
     {
-        return $this->columns ??= $this->report->getVisibleColumns($this->format)->reject(fn (Column $column) => $column->isCustom() && $column->getFormat() === null && $column->getExportFormat() === null)->values();
+        return $this->columns ??= $this->report->getVisibleColumns($this->format)->filter(fn (Column $column) => $column->isExportable())->values();
     }
 }

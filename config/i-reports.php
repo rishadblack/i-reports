@@ -152,6 +152,11 @@ return [
     'filter_debounce' => 500,
     'export_source' => 'columns',
     'eager_load_relations' => true, // relation columns also eager load their relation, so views can use $row->relation
+    // A row number column (1, 2, 3 ...) in front of every report; `title` may be a translation key. A report can override
+    // it with setSerialColumn(true|false).
+    'serial_column' => ['enabled' => false, 'title' => '#'],
+    // A total of a custom() column whose value map() works out reads the rows again; above this many rows it is left out.
+    'mapped_totals_max_rows' => 5000,
     'columns_hideable' => true, // users may hide columns in the viewer; per column ->hideable(false|true)
     'excel_mode' => 'query',
     'export_chunk_size' => 1000,

@@ -197,7 +197,7 @@ class ReportExporter
     protected function writeCsv(BaseReportController $report, $handle): void
     {
         $delimiter = (string) config('i-reports.csv.delimiter', ',');
-        $columns = $report->getVisibleColumns('csv')->reject(fn (Column $column) => $column->isCustom() && $column->getFormat() === null && $column->getExportFormat() === null)->values();
+        $columns = $report->getVisibleColumns('csv')->filter(fn (Column $column) => $column->isExportable())->values();
         $cells = $columns->all();
         $chunkSize = max(100, (int) config('i-reports.export_chunk_size', 1000));
 
@@ -217,8 +217,11 @@ class ReportExporter
 
         fputcsv($handle, $columns->map(fn (Column $column) => $column->getTitle())->all(), $delimiter, escape: '');
 
+        $rowNumber = 1;
+
         foreach ($report->exportRows($chunkSize)->chunk($chunkSize) as $chunk) {
-            $rows = $report->map(new Collection($chunk->all()));
+            $rows = $report->mapRows(new Collection($chunk->all()), $rowNumber);
+            $rowNumber += count($chunk);
 
             foreach ($rows as $row) {
                 fputcsv($handle, array_map(fn (Column $column) => $this->csvCell($column->exportValue($row)), $cells), $delimiter, escape: '');
@@ -228,20 +231,14 @@ class ReportExporter
         $aggregates = $report->aggregates();
 
         if (count($aggregates) > 0) {
-            $labelPlaced = false;
+            $labelIndex = Column::totalLabelIndex($cells, $aggregates);
 
-            fputcsv($handle, $columns->map(function (Column $column) use ($aggregates, &$labelPlaced) {
+            fputcsv($handle, $columns->map(function (Column $column, int $index) use ($aggregates, $labelIndex) {
                 if (array_key_exists($column->getName(), $aggregates)) {
-                    return $this->csvCell($column->exportValue([$column->getColumnSelectName() => $aggregates[$column->getName()]]));
+                    return $this->csvCell($column->exportAggregate($aggregates[$column->getName()]));
                 }
 
-                if (! $labelPlaced) {
-                    $labelPlaced = true;
-
-                    return 'Total';
-                }
-
-                return '';
+                return $index === $labelIndex ? 'Total' : '';
             })->all(), $delimiter, escape: '');
         }
     }

@@ -51,6 +51,14 @@ it('still renders the report in an iframe when asked to', function () {
         ->assertSeeHtml('/view?token=');
 });
 
+it('leaves its toolbar menus room to open past a short report', function () {
+    $html = Livewire::test('i-reports.report-viewer', ['report' => 'customers'])->html();
+
+    preg_match('/class="(i-reports-viewer [^"]*)"/', $html, $card);
+
+    expect($card[1] ?? '')->toContain('card')->not->toContain('overflow-hidden');
+});
+
 it('includes the default page size in the page size list', function () {
     Livewire::test(ReportViewer::class, ['report' => 'customers'])
         ->assertSet('per_page_list', [2, 25, 50, 100, 150, 200, 250, 500]);

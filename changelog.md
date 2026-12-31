@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+## [3.1.0] - 2026-12-31
+
+### Added
+
+- Row number column: `serial_column` config (off by default), `setSerialColumn()`, `Column::serial()`. It counts on over
+  pages, export chunks and print parts, and users can hide it in the column picker.
+- Totals of `custom()` columns: `sum()` and the other aggregates read the select with the column's name, or the values
+  `map()` works out (up to `mapped_totals_max_rows` rows, default 5,000; above that no total is shown).
+- `sum($format, $sql)`: how the total is shown, and SQL to total for a value that `format()` works out from the row.
+
+### Fixed
+
+- Excel and CSV left out `custom()` columns that have a type or a total but no `format()`.
+- The total in Excel and CSV no longer runs through `format()`, which expects a real row.
+- The Columns, Export and saved views menus are no longer cut off at the edge of the viewer when the report is short.
+
 ## [3.0.0] - 2026-12-25
 
 Requires PHP 8.4, Laravel 13, Livewire 4 and Laravel Excel 4. See [upgrade.md](upgrade.md) before updating.

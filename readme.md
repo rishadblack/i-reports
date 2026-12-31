@@ -163,6 +163,7 @@ All setters are called in `configure()`.
 | `setDefaultSort($field, $direction)` | Sort used when the user has not chosen one. Qualify the column. |
 | `setPagination()`, `setPaginationList()` | Default and selectable page sizes |
 | `setSearchField(['relation.field', 'col->json'])` | Extra search fields besides `searchable()` columns |
+| `setSerialColumn()` | Row number column (1, 2, 3 ...) in front of the report; default `i-reports.serial_column.enabled` |
 | `setAdditionalSelects()` | Extra `addSelect` expressions, for example aggregates read in `map()` |
 | `setPaperSize()`, `setOrientation()` | PDF page setup |
 | `setFileName()`, `setFileTitle()` | Download file name and PDF title |
@@ -188,7 +189,7 @@ Hooks you can override: `authorize()`, `filters()`, `additionalQuery()`, `search
 | `exportFormat(fn ($value, $row) => ...)` | Value for CSV and Excel |
 | `style('css')`, `style(fn ($row) => 'css')`, `align()`, `width()` | Cell styling |
 | `number()`, `money('BDT')`, `date()`, `datetime()`, `boolean()`, `badge([...])`, `link(fn)`, `image()` | Column types with display and export formatting |
-| `sum()`, `avg()`, `count()`, `min()`, `max()` | Aggregates over the filtered rows, shown by `x-i-reports::aggregates` and in exports |
+| `sum()`, `avg()`, `count()`, `min()`, `max()` | Aggregates over the filtered rows, shown by `x-i-reports::aggregates` and in exports. Also on `custom()` columns: read from the select with the column's name, or from `map()` up to `mapped_totals_max_rows` rows. `sum($format, $sql)` formats the total and can total an SQL expression |
 
 Because relation columns add joins, qualify base-table columns in filters, sorts and `additionalQuery()`.
 

@@ -25,6 +25,9 @@ class Column implements Arrayable
 
     public const AGGREGATES = ['sum', 'avg', 'count', 'min', 'max'];
 
+    /** Name of the row number column, and the attribute the number is kept in on each row. */
+    public const SERIAL = 'i_reports_serial';
+
     protected string $title;
 
     protected string $name;
@@ -68,6 +71,13 @@ class Column implements Arrayable
 
     protected ?string $aggregate = null;
 
+    /** @var Closure|null */
+    protected $aggregateFormat;
+
+    protected ?string $aggregateSql = null;
+
+    protected bool $serial = false;
+
     protected ?string $align = null;
 
     protected ?string $width = null;
@@ -95,6 +105,22 @@ class Column implements Arrayable
     public static function make(string $title, string $name = ''): static
     {
         return new static($title, $name);
+    }
+
+    /**
+     * The row number column (1, 2, 3 ...), counted on over the pages of the report.
+     */
+    public static function serial(string $title = '#'): static
+    {
+        $column = static::make($title, self::SERIAL)->custom()->type('number', ['decimals' => 0, 'decimalPoint' => '.', 'thousandsSeparator' => '']);
+        $column->serial = true;
+
+        return $column;
+    }
+
+    public function isSerial(): bool
+    {
+        return $this->serial;
     }
 
     /*
@@ -228,6 +254,14 @@ class Column implements Arrayable
     public function isCustom(): bool
     {
         return $this->custom;
+    }
+
+    /**
+     * Whether Excel and CSV get the column: a custom column needs something to write, which is a format, a type or a total.
+     */
+    public function isExportable(): bool
+    {
+        return ! $this->custom || $this->format !== null || $this->exportFormat !== null || $this->type !== 'text' || $this->hasAggregate();
     }
 
     /**
@@ -456,20 +490,27 @@ class Column implements Arrayable
     |--------------------------------------------------------------------------
     */
 
-    public function aggregate(string $aggregate): static
+    /**
+     * @param  callable|null  $format  how the total is shown (receives the value); null: as the column's type
+     * @param  string|null  $sql  what to total, as SQL over the report's own query (never user input), for a value format()
+     *                            works out from the row; a grouped report names its selects ("money_in - money_out")
+     */
+    public function aggregate(string $aggregate, ?callable $format = null, ?string $sql = null): static
     {
         if (! in_array($aggregate, self::AGGREGATES, true)) {
             throw new InvalidArgumentException("Unknown aggregate [{$aggregate}]");
         }
 
         $this->aggregate = $aggregate;
+        $this->aggregateFormat = $format === null ? null : Closure::fromCallable($format);
+        $this->aggregateSql = $sql;
 
         return $this;
     }
 
-    public function sum(): static
+    public function sum(?callable $format = null, ?string $sql = null): static
     {
-        return $this->aggregate('sum');
+        return $this->aggregate('sum', $format, $sql);
     }
 
     public function avg(): static
@@ -495,6 +536,11 @@ class Column implements Arrayable
     public function getAggregate(): ?string
     {
         return $this->aggregate;
+    }
+
+    public function getAggregateSql(): ?string
+    {
+        return $this->aggregateSql;
     }
 
     public function hasAggregate(): bool
@@ -663,6 +709,10 @@ class Column implements Arrayable
             return '';
         }
 
+        if ($this->aggregateFormat instanceof Closure) {
+            return $this->stringify(($this->aggregateFormat)($value));
+        }
+
         if ($this->aggregate === 'count') {
             return (string) $value;
         }
@@ -672,6 +722,48 @@ class Column implements Arrayable
         }
 
         return $this->stringify($value);
+    }
+
+    /**
+     * An aggregate result for a CSV or Excel cell: the plain number, never through format(), which expects a real row.
+     */
+    public function exportAggregate(mixed $value): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if ($this->aggregate !== 'count' && in_array($this->type, ['number', 'money'], true)) {
+            return $this->formatByType($value, null, true);
+        }
+
+        return is_numeric($value) ? $value + 0 : $value;
+    }
+
+    /**
+     * The index of the cell that says "Total" in a row of totals: the first one without a total, and the row number
+     * column only when there is no other. Null when every column has a total.
+     *
+     * @param  array<int, Column>  $columns
+     * @param  array<string, mixed>  $values
+     */
+    public static function totalLabelIndex(array $columns, array $values): ?int
+    {
+        $serial = null;
+
+        foreach (array_values($columns) as $index => $column) {
+            if (array_key_exists($column->getName(), $values)) {
+                continue;
+            }
+
+            if (! $column->isSerial()) {
+                return $index;
+            }
+
+            $serial = $index;
+        }
+
+        return $serial;
     }
 
     protected function formatByType(mixed $value, mixed $row, bool $forExport): mixed

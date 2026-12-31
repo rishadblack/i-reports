@@ -3,8 +3,10 @@
 namespace Rishadblack\IReports\Traits;
 
 use Closure;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -15,6 +17,7 @@ use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\LazyCollection;
@@ -573,11 +576,14 @@ trait WithQueryBuilder
     /**
      * Aggregates (sum, avg, ...) for the columns that asked for one, over the whole filtered set.
      *
+     * A total with its own SQL (sum($format, $sql)) is read from that. A custom() column is read from the select that has its name (addSelect(['paid' => $subQuery])). Otherwise its value
+     * is worked out in map(), so the rows are read once more for it, up to config('i-reports.mapped_totals_max_rows').
+     *
      * @return array<string, mixed>
      */
     public function aggregates(): array
     {
-        $columns = $this->getColumns()->filter(fn (Column $column) => $column->hasAggregate() && ! $column->isCustom());
+        $columns = $this->getColumns()->filter(fn (Column $column) => $column->hasAggregate());
 
         if ($columns->isEmpty()) {
             return [];
@@ -591,24 +597,60 @@ trait WithQueryBuilder
             $this->aggregating = false;
         }
 
-        $grammar = $query->getGrammar();
         $fromRows = $this->needsRowsForTotals($query);
+        $selected = $columns->filter(fn (Column $column) => $column->isCustom() && $column->getAggregateSql() === null && $this->selectsAlias($query, $column->getColumnSelectName()));
+        $plain = $columns->filter(fn (Column $column) => ! $column->isCustom() || $column->getAggregateSql() !== null);
+        $mapped = $columns->filter(fn (Column $column) => $column->isCustom() && $column->getAggregateSql() === null && ! $selected->contains($column));
 
         if ($fromRows) {
-            $query = $this->wrapRows($query);
+            $results = $this->readAggregates($this->wrapRows($query), $plain->merge($selected), true);
         } else {
-            // The report's own select list is replaced by the aggregates, so its bindings go too: a sub-select with a
-            // bound value (addSelect([... => $subQuery])) would otherwise shift every where binding by one.
-            $query->columns = null;
-            $query->bindings['select'] = [];
+            $results = [];
+
+            if ($selected->isNotEmpty()) {
+                // Only the selects that have a name of their own are needed, and only those can hold bindings.
+                $rows = clone $query;
+                $rows->columns = array_values(array_filter((array) $rows->columns, fn (mixed $select): bool => $select instanceof Expression || (is_string($select) && preg_match('/\sas\s/i', $select) === 1)));
+                $results = $this->readAggregates($query->newQuery()->fromSub($rows, 'i_reports_rows'), $selected, true);
+            }
+
+            if ($plain->isNotEmpty()) {
+                // The report's own select list is replaced by the aggregates, so its bindings go too: a sub-select with a
+                // bound value (addSelect([... => $subQuery])) would otherwise shift every where binding by one.
+                $query->columns = null;
+                $query->bindings['select'] = [];
+                $results += $this->readAggregates($query, $plain, false);
+            }
         }
+
+        $results += $mapped->isEmpty() ? [] : $this->mappedAggregates($mapped);
+
+        // In the order of the columns, however each total was read.
+        return $columns->map(fn (Column $column) => $column->getName())
+            ->filter(fn (string $name) => array_key_exists($name, $results))
+            ->mapWithKeys(fn (string $name) => [$name => $results[$name]])
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, Column>  $columns
+     * @return array<string, mixed>
+     */
+    protected function readAggregates(QueryBuilder $query, Collection $columns, bool $fromRows): array
+    {
+        if ($columns->isEmpty()) {
+            return [];
+        }
+
+        $grammar = $query->getGrammar();
+        $columns = $columns->values();
 
         foreach ($columns as $index => $column) {
             $function = strtoupper((string) $column->getAggregate());
             // "country.name" is one column name of the derived rows, not a table and a column.
-            $source = $fromRows
+            $source = $column->getAggregateSql() ?? ($fromRows
                 ? substr($grammar->wrap('x as '.$column->getColumnSelectName()), strlen($grammar->wrap('x').' as '))
-                : $grammar->wrap($column->getColumn());
+                : $grammar->wrap($column->getColumn()));
             $query->addSelect(new Expression("{$function}({$source}) as ".$grammar->wrap("aggregate_{$index}")));
         }
 
@@ -617,6 +659,73 @@ trait WithQueryBuilder
 
         foreach ($columns as $index => $column) {
             $results[$column->getName()] = $row->{"aggregate_{$index}"} ?? null;
+        }
+
+        return $results;
+    }
+
+    /**
+     * Whether a select of the query has this name ("... as name").
+     */
+    protected function selectsAlias(QueryBuilder $query, string $name): bool
+    {
+        foreach ((array) $query->columns as $select) {
+            $sql = $select instanceof ExpressionContract ? (string) $select->getValue($query->getGrammar()) : (is_string($select) ? $select : '');
+
+            if (preg_match('/\sas\s+[`"\[]?'.preg_quote($name, '/').'[`"\]]?\s*$/i', $sql) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Totals of values that only exist after map(). A total is left out, not guessed, when the report has more rows than
+     * the limit or no row has a number.
+     *
+     * @param  Collection<int, Column>  $columns
+     * @return array<string, mixed>
+     */
+    protected function mappedAggregates(Collection $columns): array
+    {
+        $limit = (int) config('i-reports.mapped_totals_max_rows', 5000);
+
+        if ((new ReflectionMethod($this, 'map'))->getDeclaringClass()->getName() === BaseReportController::class || $this->total() > $limit) {
+            return [];
+        }
+
+        $values = [];
+
+        foreach ($this->exportRows(1000)->chunk(1000) as $chunk) {
+            foreach ($this->map(new EloquentCollection($chunk->all())) as $row) {
+                foreach ($columns as $column) {
+                    $value = $column->getValue($row);
+
+                    if ($value !== null && $value !== '' && (is_numeric($value) || $column->getAggregate() === 'count')) {
+                        $values[$column->getName()][] = $value;
+                    }
+                }
+            }
+        }
+
+        $results = [];
+
+        foreach ($columns as $column) {
+            $found = $values[$column->getName()] ?? [];
+
+            if ($found === []) {
+                continue;
+            }
+
+            $results[$column->getName()] = match ($column->getAggregate()) {
+                'sum' => array_sum($found),
+                'avg' => array_sum($found) / count($found),
+                'count' => count($found),
+                'min' => min($found),
+                'max' => max($found),
+                default => null,
+            };
         }
 
         return $results;
